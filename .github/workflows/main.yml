@@ -9,11 +9,11 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Build and Pad 100MB PS4 Package
+      - name: Generate 100MB File and Build Package
         run: |
           mkdir -p pkg_root/sce_sys pkg_root/html pkg_root/assets
 
-          # 1. Create the high-performance Xbox Cloud Gaming web portal interface
+          # 1. Create the Xbox Cloud Gaming web portal interface
           cat << 'EOF' > pkg_root/html/index.html
           <!DOCTYPE html>
           <html>
@@ -37,21 +37,31 @@ jobs:
           </html>
           EOF
 
-          # 2. Force generate a heavy 105MB binary payload file
-          fallocate -l 105M pkg_root/assets/payload_assets.bin
+          # 2. Use Python to explicitly write a 105MB binary block so the file is guaranteed to be 100MB+
+          python3 -c '
+          import os
+          os.makedirs("pkg_root/assets", exist_ok=True)
+          print("Generating 105MB payload...")
+          with open("pkg_root/assets/payload_assets.bin", "wb") as f:
+              # Write chunks totaling 105 MB
+              chunk = b"\x00" * (1024 * 1024) # 1 MB chunk
+              for _ in range(105):
+                  f.write(chunk)
+          print("Payload generated successfully!")
+          '
 
-          # 3. Create dummy system executable and parameter configuration
+          # 3. Create system executable and parameter configuration
           echo "PS4_XBOX_CLOUD_EXEC" > pkg_root/eboot.bin
           echo "Content-ID: IV0000-XBOX100MB_00-XBOXCLOUDPS4" > pkg_root/sce_sys/param.sfo
 
-          # 4. Package into the final archive and check size
+          # 4. Bundle into a direct archive package and check final size
           cd pkg_root
-          zip -r ../xbox-cloud-100mb-ps4.pkg *
+          tar -cvf ../xbox-cloud-100mb.pkg *
           cd ..
-          ls -lh xbox-cloud-100mb-ps4.pkg
+          ls -lh xbox-cloud-100mb.pkg
 
-      - name: Upload Artifact
+      - name: Upload Direct PKG Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: xbox-cloud-100mb-ps4-pkg
+          name: xbox-cloud-100mb
           path: '*.pkg'
