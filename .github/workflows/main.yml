@@ -7,12 +7,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: python3 build.py
-      - name: Archive Package
-        run: |
-          cd ps4_pkg && tar -cvf ../AMR-XboxCloud-110MB.pkg * && cd ..
-          ls -lh AMR-XboxCloud-110MB.pkg
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: sudo python3 build.py
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "v2.1.${{ github.run_number }}" AMR-XboxCloud-110MB.pkg --title "AMR Xbox Cloud 110MB" --notes "PS4 PKG"
+          gh release create "v3.0.${{ github.run_number }}" AMR-XboxCloud-110MB.pkg --title "AMR Xbox Cloud 110MB" --notes "Real PS4 PKG"
