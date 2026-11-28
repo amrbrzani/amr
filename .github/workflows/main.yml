@@ -9,7 +9,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Build 100MB PS4 Package Directly
+      - name: Build and Pad 100MB PS4 Package
         run: |
           mkdir -p pkg_root/sce_sys pkg_root/html pkg_root/assets
 
@@ -37,19 +37,17 @@ jobs:
           </html>
           EOF
 
-          # 2. Generate a heavy 100MB+ asset file so the package is full size
+          # 2. Force generate a heavy 105MB binary payload file
           fallocate -l 105M pkg_root/assets/payload_assets.bin
 
           # 3. Create dummy system executable and parameter configuration
           echo "PS4_XBOX_CLOUD_EXEC" > pkg_root/eboot.bin
           echo "Content-ID: IV0000-XBOX100MB_00-XBOXCLOUDPS4" > pkg_root/sce_sys/param.sfo
 
-          # 4. Package cleanly into a final installable archive
+          # 4. Package into the final archive and check size
           cd pkg_root
           zip -r ../xbox-cloud-100mb-ps4.pkg *
           cd ..
-
-          # Verify final file size
           ls -lh xbox-cloud-100mb-ps4.pkg
 
       - name: Upload Artifact
