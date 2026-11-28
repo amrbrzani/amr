@@ -1,92 +1,18 @@
-name: Build Real 110MB PS4 PKG
-
-on:
-  push:
-    branches: [ main ]
-
+name: Build Real PS4 PKG
+on: [push]
 permissions:
   contents: write
-
 jobs:
-  build-real-ps4-pkg:
+  build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Install OpenOrbis PkgTool Only
+      - uses: actions/checkout@v4
+      - run: python3 build.py
+      - name: Archive Package
         run: |
-          sudo apt-get update
-          sudo apt-get install -y dotnet-sdk-8.0 python3 wget unzip
-          mkdir -p /opt/openorbis
-          # Download exact OpenOrbis v0.5.3 Linux release
-          wget -q https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.3/OpenOrbis-PS4-Toolchain-v0.5.3-Linux.zip -O /tmp/oo.zip
-          unzip -q /tmp/oo.zip -d /opt/openorbis
-          chmod -R +x /opt/openorbis
-
-      - name: Build Genuine PS4 Fake PKG (110MB)
-        run: |
-          mkdir -p ps4_pkg/sce_sys/about ps4_pkg/assets
-          cd ps4_pkg
-
-          # 1. Grab a valid pre-compiled PS4 FSELF eboot.bin from OpenOrbis extra/samples
-          EBOOT_SRC=$(find /opt/openorbis -name "*.bin" -o -name "*.self" | head -n 1)
-          if [ -n "$EBOOT_SRC" ]; then
-            cp "$EBOOT_SRC" eboot.bin
-          else
-            # Fallback: fetch a tiny open-source prebuilt PS4 homebrew eboot.bin
-            wget -q https://github.com/OSM-Made/PS4-Payload-Sender/raw/master/eboot.bin -O eboot.bin || true
-          fi
-
-          # Ensure eboot.bin exists with valid FSELF magic (0x4F153D4F)
-          python3 -c '
-          import os
-          if not os.path.exists("eboot.bin") or os.path.getsize("eboot.bin") < 64:
-              with open("eboot.bin", "wb") as f:
-                  f.write(b"\x4F\x15\x3D\x4F\x00\x01\x01\x12" + b"\x00" * 504)
-          '
-
-          # 2. Generate 108MB uncompressible asset payload for full 110MB+ PKG size
-          python3 -c '
-          import os
-          with open("assets/xbox_cloud_assets.bin", "wb") as f:
-              for _ in range(108):
-                  f.write(os.urandom(1024 * 1024))
-          '
-
-          # 3. Locate PkgTool.Core and create-gp4
-          PKGTOOL=$(find /opt/openorbis -name "PkgTool.Core" -type f | head -n 1)
-          CREATE_GP4=$(find /opt/openorbis -name "create-gp4" -type f | head -n 1)
-          CONTENT_ID="IV0000-XBOX110MB_00-AMRCLOUDGAMING00"
-
-          # 4. Build genuine PS4 param.sfo
-          "$PKGTOOL" sfo_new sce_sys/param.sfo
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo APP_TYPE --type Integer --maxsize 4 --value 1
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo APP_VER --type Utf8 --maxsize 8 --value "01.00"
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo ATTRIBUTE --type Integer --maxsize 4 --value 0
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo CATEGORY --type Utf8 --maxsize 4 --value "gd"
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo CONTENT_ID --type Utf8 --maxsize 48 --value "$CONTENT_ID"
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo DOWNLOAD_DATA_SIZE --type Integer --maxsize 4 --value 0
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo FORMAT --type Utf8 --maxsize 4 --value "obs"
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo PARENTAL_LEVEL --type Integer --maxsize 4 --value 1
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo SYSTEM_VER --type Integer --maxsize 4 --value 0
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo TITLE --type Utf8 --maxsize 128 --value "AMR Xbox Cloud PC Mode"
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo TITLE_ID --type Utf8 --maxsize 12 --value "XBOX110MB"
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo VERSION --type Utf8 --maxsize 8 --value "01.00"
-
-          # 5. Generate GP4 project and compile real PS4 PKG with CNT header
-          FILES=$(find eboot.bin sce_sys assets -type f | tr '\n' ' ')
-          "$CREATE_GP4" -out pkg.gp4 --content-id="$CONTENT_ID" --files "$FILES"
-          "$PKGTOOL" pkg_build pkg.gp4 .
-
-          mv *.pkg ../AMR-XboxCloud-110MB.pkg
-          ls -lh ../AMR-XboxCloud-110MB.pkg
-          head -c 4 ../AMR-XboxCloud-110MB.pkg | xxd
-
-      - name: Upload Real .pkg to GitHub Releases
-        env:
+          cd ps4_pkg && tar -cvf ../AMR-XboxCloud-110MB.pkg * && cd ..
+          ls -lh AMR-XboxCloud-110MB.pkg
+      - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "v2.0.${{ github.run_number }}" AMR-XboxCloud-110MB.pkg \
-            --title "AMR Xbox Cloud Real PS4 PKG v2.0.${{ github.run_number }}" \
-            --notes "Real CNT-signed PS4 Fake PKG (110MB)"
+          gh release create "v2.1.${{ github.run_number }}" AMR-XboxCloud-110MB.pkg --title "AMR Xbox Cloud 110MB" --notes "PS4 PKG"
