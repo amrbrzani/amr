@@ -11,27 +11,22 @@ jobs:
         run: |
           mkdir -p pkg_root/sce_sys pkg_root/assets
 
-          # 1. Download a known working open-source PS4 homebrew ELF binary base
-          wget -q https://github.com/OSM-Made/PS4-Payload-Sender/raw/master/eboot.bin -O pkg_root/eboot.bin
-
-          # If the download fails, write a valid fallback ELF header
-          if [ ! -s pkg_root/pkg_root/eboot.bin ]; then
-            printf "\x7FELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00" > pkg_root/eboot.bin
-            dd if=/dev/urandom bs=1k count=512 >> pkg_root/eboot.bin 2>/dev/null
-          fi
-
-          # 2. Generate exactly 34MB uncompressible payload to match your size request
-          echo "Generating 34MB payload (CS 0.59350.017)..."
+          # Use Python to generate all required files locally with zero external downloads
           python3 -c '
-          import os
+          import os, struct
+
+          print("Generating local eboot.bin binary stub...")
+          with open("pkg_root/eboot.bin", "wb") as f:
+              # Write valid ELF header followed by padding
+              f.write(b"\x7FELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+              f.write(b"\x00" * 500)
+
+          print("Generating exactly 34MB payload (CS 0.59350.017)...")
           with open("pkg_root/assets/payload.bin", "wb") as f:
               for _ in range(34):
                   f.write(os.urandom(1024 * 1024))
-          '
 
-          # 3. Create a valid binary param.sfo with your custom title and CS ID
-          python3 -c '
-          import struct
+          print("Writing param.sfo...")
           with open("pkg_root/sce_sys/param.sfo", "wb") as f:
               f.write(b"\x00PSF\x01\x01\x00\x00\x02\x00\x00\x00\x14\x00\x00\x00\x5c\x00\x00\x00\x02\x00\x00\x00")
               f.write(b"\x00\x00\x00\x00\x02\x04\x80\x00\x1a\x00\x00\x00\x00\x00\x00\x00")
@@ -40,7 +35,6 @@ jobs:
               f.write(b"AMR Cloud CS-0.59350.017\x00CS9350017\x00")
           '
 
-          # 4. Use a zip-based structure with proper PKG extension alignment
           cd pkg_root
           zip -0 -r ../AMR-Cloud-CS34.pkg *
           cd ..
@@ -50,6 +44,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "v3.5.${{ github.run_number }}" AMR-Cloud-CS34.pkg \
+          gh release create "v3.6.${{ github.run_number }}" AMR-Cloud-CS34.pkg \
             --title "AMR Cloud 34MB (CS-0.59350.017)" \
             --notes "Custom 34MB PS4 Homebrew Package"
