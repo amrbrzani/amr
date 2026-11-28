@@ -14,25 +14,22 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Install OpenOrbis Dependencies
+      - name: Install Build Tools & OpenOrbis Toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld dotnet-sdk-8.0 python3 wget tar
-
-      - name: Setup OpenOrbis PS4 Toolchain
-        run: |
-          mkdir -p $HOME/openorbis
-          wget -q https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz -O toolchain.tar.gz
-          tar -xzf toolchain.tar.gz -C $HOME/openorbis
-          TOOLCHAIN_DIR=$(find $HOME/openorbis -maxdepth 2 -name "PS4Toolchain" -type d | head -n 1)
+          sudo apt-get install -y clang lld dotnet-sdk-8.0 python3 wget tar make
+          mkdir -p /opt/openorbis
+          wget -q https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18-ubuntu-latest.tar.gz -O /tmp/toolchain.tar.gz
+          tar -xzf /tmp/toolchain.tar.gz -C /opt/openorbis
+          TOOLCHAIN_DIR=$(find /opt/openorbis -maxdepth 2 -name "PS4Toolchain" -type d | head -n 1)
           echo "OO_PS4_TOOLCHAIN=$TOOLCHAIN_DIR" >> $GITHUB_ENV
 
-      - name: Create Homebrew App & 108MB Asset Payload
+      - name: Build Native PS4 App & 110MB PKG
         run: |
           cp -r "$OO_PS4_TOOLCHAIN/samples/hello_world" ./ps4_app
           cd ps4_app
 
-          # Write native PS4 C++ launcher that opens Xbox Cloud Gaming
+          # Clean C++ app that launches PS4 Web Browser directly to Xbox Cloud Gaming
           cat << 'EOF' > main.cpp
           #include <stdint.h>
           #include <string.h>
@@ -68,22 +65,20 @@ jobs:
           }
           EOF
 
-          # Link WebBrowserDialog library in Makefile
+          # Add WebBrowserDialog library to Makefile
           sed -i 's/-lSceSysmodule/-lSceSysmodule -lSceWebBrowserDialog/g' Makefile
-
-          # Build real PS4 eboot.bin
           make
 
-          # Generate 108MB uncompressible asset payload for full 110MB+ PKG size
+          # Generate 108MB random asset payload so final PKG is ~110MB
           mkdir -p assets sce_sys/about
           python3 -c '
           import os
-          with open("assets/cloud_stream_cache.bin", "wb") as f:
+          with open("assets/cloud_data.bin", "wb") as f:
               for _ in range(108):
                   f.write(os.urandom(1024 * 1024))
           '
 
-          # Build valid param.sfo, GP4 project, and signed Fake PKG
+          # Build valid PS4 param.sfo, GP4 project, and signed Fake PKG
           PKGTOOL="$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core"
           CREATE_GP4="$OO_PS4_TOOLCHAIN/bin/linux/create-gp4"
           CONTENT_ID="IV0000-XBOX110MB_00-AMRCLOUDGAMING00"
@@ -110,9 +105,10 @@ jobs:
           mv *.pkg ../AMR-XboxCloud-110MB.pkg
           ls -lh ../AMR-XboxCloud-110MB.pkg
 
-      - name: Publish Direct .pkg to GitHub Releases
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v1.0-${{ github.run_number }}
-          name: AMR Xbox Cloud PS4 Homebrew v1.0.${{ github.run_number }}
-          files: AMR-XboxCloud-110MB.pkg
+      - name: Upload Direct .pkg to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "v1.0.${{ github.run_number }}" AMR-XboxCloud-110MB.pkg \
+            --title "AMR Xbox Cloud PS4 v1.0.${{ github.run_number }}" \
+            --notes "Native PS4 Homebrew 110MB PKG"
