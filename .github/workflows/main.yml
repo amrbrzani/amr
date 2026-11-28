@@ -10,7 +10,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      - run: sudo python3 build.py
+      - run: python3 build.py
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
