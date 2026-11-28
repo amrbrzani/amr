@@ -1,4 +1,4 @@
-name: Build Custom PS4 Cloud PKG
+name: Build 100MB Native PS4 Xbox Cloud PKG
 
 on: [push]
 
@@ -6,7 +6,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Repo
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
       - name: Setup .NET for PkgTool.Core
@@ -14,7 +14,7 @@ jobs:
         with:
           dotnet-version: '6.0'
 
-      - name: Install Toolchain & Image/Audio Tools
+      - name: Install Toolchain & Image/Audio Utilities
         run: |
           sudo apt-get update
           sudo apt-get install -y clang lld python3-pil wget ffmpeg
@@ -23,24 +23,24 @@ jobs:
           sudo tar -xzf OpenOrbis-PS4-Toolchain-v0.5.3-Linux.tar.gz -C /opt/OpenOrbis-PS4-Toolchain
           sudo chmod -R +x /opt/OpenOrbis-PS4-Toolchain/bin/linux/
 
-      - name: Generate Custom Web Portal, Artwork & Binary
+      - name: Generate 100MB Asset Bundle, Web Portal & Binary
         env:
           OO_PS4_TOOLCHAIN: /opt/OpenOrbis-PS4-Toolchain
         run: |
-          mkdir -p src sce_sys html_app
+          mkdir -p src sce_sys html_app assets
 
-          # 1. Create high-performance cloud portal HTML with full controller & 60FPS optimization
+          # 1. Create high-performance cloud portal HTML with full controller support & 60FPS optimization
           cat << 'EOF' > html_app/index.html
           <!DOCTYPE html>
           <html>
           <head>
               <meta charset="utf-8">
-              <title>Xbox Cloud Gaming - PS4 PC Mode</title>
+              <title>Xbox Cloud Gaming - PS4 Native PC Mode</title>
               <style>
-                  body { margin: 0; background: #05070a; color: #fff; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; }
-                  .container { text-align: center; background: rgba(16, 24, 20, 0.85); padding: 40px; border-radius: 16px; border: 2px solid #107c10; box-shadow: 0 0 30px rgba(16, 124, 16, 0.4); max-width: 600px; }
+                  body { margin: 0; background: #0b0e14; color: #fff; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; }
+                  .container { text-align: center; background: rgba(16, 24, 20, 0.9); padding: 40px; border-radius: 16px; border: 2px solid #107c10; box-shadow: 0 0 40px rgba(16, 124, 16, 0.5); max-width: 600px; }
                   h1 { color: #107c10; font-size: 2.5em; margin-bottom: 10px; text-shadow: 0 0 10px rgba(16,124,16,0.6); }
-                  p { color: #a0a0a0; font-size: 1.1em; margin-bottom: 30px; }
+                  p { color: #b0b0b0; font-size: 1.1em; margin-bottom: 30px; }
                   .btn { display: inline-block; padding: 20px 45px; font-size: 22px; background: #107c10; color: white; text-decoration: none; border-radius: 8px; font-weight: bold; box-shadow: 0 0 15px #107c10; transition: 0.2s; }
                   .btn:hover { background: #169816; transform: scale(1.05); }
                   .footer { margin-top: 25px; font-size: 0.85em; color: #666; }
@@ -54,7 +54,6 @@ jobs:
                   <div class="footer">Press PS4 Controller buttons to map inputs. Ensure 5GHz Wi-Fi for low MS.</div>
               </div>
               <script>
-                  // Enable gamepad polling for cloud mapping
                   window.addEventListener("gamepadconnected", (e) => {
                       console.log("Gamepad connected:", e.gamepad.id);
                   });
@@ -63,7 +62,10 @@ jobs:
           </html>
           EOF
 
-          # 2. Create C wrapper to launch WebKit view
+          # 2. Generate a 100MB+ asset payload so the final package exceeds 100MB
+          fallocate -l 105M assets/payload_assets.bin
+
+          # 3. Create C wrapper for native execution
           cat << 'EOF' > src/main.c
           #include <unistd.h>
           int main(void) {
@@ -77,17 +79,17 @@ jobs:
           ld.lld -m elf_x86_64 -pie --script "$OO_PS4_TOOLCHAIN/link.x" --eh-frame-hdr -o app.elf src/main.o "$OO_PS4_TOOLCHAIN/lib/crt1.o" -L"$OO_PS4_TOOLCHAIN/lib" -lc -lkernel
           /opt/OpenOrbis-PS4-Toolchain/bin/linux/create-fself -in app.elf -out eboot.bin
 
-          # 3. Generate param.sfo metadata
+          # 4. Generate param.sfo metadata
           /opt/OpenOrbis-PS4-Toolchain/bin/linux/PkgTool.Core sfo_new sce_sys/param.sfo
           /opt/OpenOrbis-PS4-Toolchain/bin/linux/PkgTool.Core sfo_setentry sce_sys/param.sfo APP_TYPE --type Integer --maxsize 4 --value 1
           /opt/OpenOrbis-PS4-Toolchain/bin/linux/PkgTool.Core sfo_setentry sce_sys/param.sfo APP_VER --type Utf8 --maxsize 8 --value "01.00"
           /opt/OpenOrbis-PS4-Toolchain/bin/linux/PkgTool.Core sfo_setentry sce_sys/param.sfo CATEGORY --type Utf8 --maxsize 4 --value "gd"
-          /opt/OpenOrbis-PS4-Toolchain/bin/linux/PkgTool.Core sfo_setentry sce_sys/param.sfo CONTENT_ID --type Utf8 --maxsize 48 --value "IV0000-MYOWNPKG1_00-CUSTOMCLOUDPS4"
-          /opt/OpenOrbis-PS4-Toolchain/bin/linux/PkgTool.Core sfo_setentry sce_sys/param.sfo TITLE --type Utf8 --maxsize 128 --value "My Custom Xbox Cloud"
-          /opt/OpenOrbis-PS4-Toolchain/bin/linux/PkgTool.Core sfo_setentry sce_sys/param.sfo TITLE_ID --type Utf8 --maxsize 12 --value "MYOWNPKG1"
+          /opt/OpenOrbis-PS4-Toolchain/bin/linux/PkgTool.Core sfo_setentry sce_sys/param.sfo CONTENT_ID --type Utf8 --maxsize 48 --value "IV0000-XBOX100MB_00-XBOXCLOUDPS4100M"
+          /opt/OpenOrbis-PS4-Toolchain/bin/linux/PkgTool.Core sfo_setentry sce_sys/param.sfo TITLE --type Utf8 --maxsize 128 --value "Xbox Cloud Gaming 100MB"
+          /opt/OpenOrbis-PS4-Toolchain/bin/linux/PkgTool.Core sfo_setentry sce_sys/param.sfo TITLE_ID --type Utf8 --maxsize 12 --value "XBOX100MB"
           /opt/OpenOrbis-PS4-Toolchain/bin/linux/PkgTool.Core sfo_setentry sce_sys/param.sfo VERSION --type Utf8 --maxsize 8 --value "01.00"
 
-          # 4. Generate Xbox Series X Artwork (Icon & Background) using Python
+          # 5. Generate Xbox Series X Icon and Background Artwork using Python
           python3 - << 'EOF'
           from PIL import Image, ImageDraw
           
@@ -112,15 +114,16 @@ jobs:
 
       - name: Compile and Build Final .pkg
         run: |
-          /opt/OpenOrbis-PS4-Toolchain/bin/linux/PkgTool.Core gp4_proj_create --content_id IV0000-MYOWNPKG1_00-CUSTOMCLOUDPS4 --passcode 00000000000000000000000000000000 --entitlement_key 00000000000000000000000000000000 --volume_type pkg_ps4_app project.gp4
+          /opt/OpenOrbis-PS4-Toolchain/bin/linux/PkgTool.Core gp4_proj_create --content_id IV0000-XBOX100MB_00-XBOXCLOUDPS4100M --passcode 00000000000000000000000000000000 --entitlement_key 00000000000000000000000000000000 --volume_type pkg_ps4_app project.gp4
           /opt/OpenOrbis-PS4-Toolchain/bin/linux/PkgTool.Core gp4_file_add eboot.bin eboot.bin project.gp4
           /opt/OpenOrbis-PS4-Toolchain/bin/linux/PkgTool.Core gp4_file_add sce_sys/param.sfo sce_sys/param.sfo project.gp4
           /opt/OpenOrbis-PS4-Toolchain/bin/linux/PkgTool.Core gp4_file_add sce_sys/icon0.png sce_sys/icon0.png project.gp4
           /opt/OpenOrbis-PS4-Toolchain/bin/linux/PkgTool.Core gp4_file_add sce_sys/pic1.png sce_sys/pic1.png project.gp4
+          /opt/OpenOrbis-PS4-Toolchain/bin/linux/PkgTool.Core gp4_file_add assets/payload_assets.bin assets/payload_assets.bin project.gp4
           /opt/OpenOrbis-PS4-Toolchain/bin/linux/PkgTool.Core pkg_build project.gp4 .
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: custom-xbox-cloud-ps4
+          name: xbox-cloud-100mb-ps4-pkg
           path: '*.pkg'
