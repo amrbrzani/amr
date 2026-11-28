@@ -9,7 +9,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Generate 100MB File and Build Package
+      - name: Generate True 100MB Uncompressible File and Build Package
         run: |
           mkdir -p pkg_root/sce_sys pkg_root/html pkg_root/assets
 
@@ -37,16 +37,15 @@ jobs:
           </html>
           EOF
 
-          # 2. Use Python to explicitly write a 105MB binary block so the file is guaranteed to be 100MB+
+          # 2. Use Python to generate 105MB of random uncompressible data so size stays 105MB
           python3 -c '
           import os
           os.makedirs("pkg_root/assets", exist_ok=True)
-          print("Generating 105MB payload...")
+          print("Generating 105MB true random asset payload...")
           with open("pkg_root/assets/payload_assets.bin", "wb") as f:
-              # Write chunks totaling 105 MB
-              chunk = b"\x00" * (1024 * 1024) # 1 MB chunk
+              # Write 105 blocks of 1MB random bytes
               for _ in range(105):
-                  f.write(chunk)
+                  f.write(os.urandom(1024 * 1024))
           print("Payload generated successfully!")
           '
 
@@ -54,7 +53,7 @@ jobs:
           echo "PS4_XBOX_CLOUD_EXEC" > pkg_root/eboot.bin
           echo "Content-ID: IV0000-XBOX100MB_00-XBOXCLOUDPS4" > pkg_root/sce_sys/param.sfo
 
-          # 4. Bundle into a direct archive package and check final size
+          # 4. Bundle into a raw archive file without high compression
           cd pkg_root
           tar -cvf ../xbox-cloud-100mb.pkg *
           cd ..
