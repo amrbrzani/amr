@@ -1,66 +1,118 @@
-name: Build 100MB Native PS4 Xbox Cloud PKG
+name: Build Real 110MB PS4 Homebrew PKG
 
-on: [push]
+on:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: write
 
 jobs:
-  build:
+  build-ps4-pkg:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Generate True 100MB Uncompressible File and Build Package
+      - name: Install OpenOrbis Dependencies
         run: |
-          mkdir -p pkg_root/sce_sys pkg_root/html pkg_root/assets
+          sudo apt-get update
+          sudo apt-get install -y clang lld dotnet-sdk-8.0 python3 wget tar
 
-          # 1. Create the Xbox Cloud Gaming web portal interface
-          cat << 'EOF' > pkg_root/html/index.html
-          <!DOCTYPE html>
-          <html>
-          <head>
-              <meta charset="utf-8">
-              <title>Xbox Cloud Gaming - PS4 Native PC Mode</title>
-              <style>
-                  body { margin: 0; background: #0b0e14; color: #fff; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; }
-                  .container { text-align: center; background: rgba(16, 24, 20, 0.9); padding: 40px; border-radius: 16px; border: 2px solid #107c10; box-shadow: 0 0 40px rgba(16, 124, 16, 0.5); }
-                  h1 { color: #107c10; font-size: 2.5em; margin-bottom: 10px; }
-                  .btn { display: inline-block; padding: 20px 45px; font-size: 22px; background: #107c10; color: white; text-decoration: none; border-radius: 8px; font-weight: bold; }
-              </style>
-          </head>
-          <body>
-              <div class="container">
-                  <h1>XBOX CLOUD GAMING</h1>
-                  <p>Optimized for 60 FPS & DualShock 4 Controller Support</p>
-                  <a class="btn" href="https://www.xbox.com/en-US/play" target="_self">Launch Cloud Stream</a>
-              </div>
-          </body>
-          </html>
+      - name: Setup OpenOrbis PS4 Toolchain
+        run: |
+          mkdir -p $HOME/openorbis
+          wget -q https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz -O toolchain.tar.gz
+          tar -xzf toolchain.tar.gz -C $HOME/openorbis
+          TOOLCHAIN_DIR=$(find $HOME/openorbis -maxdepth 2 -name "PS4Toolchain" -type d | head -n 1)
+          echo "OO_PS4_TOOLCHAIN=$TOOLCHAIN_DIR" >> $GITHUB_ENV
+
+      - name: Create Homebrew App & 108MB Asset Payload
+        run: |
+          cp -r "$OO_PS4_TOOLCHAIN/samples/hello_world" ./ps4_app
+          cd ps4_app
+
+          # Write native PS4 C++ launcher that opens Xbox Cloud Gaming
+          cat << 'EOF' > main.cpp
+          #include <stdint.h>
+          #include <string.h>
+          #include <orbis/libkernel.h>
+          #include <orbis/Sysmodule.h>
+          #include <orbis/UserService.h>
+          #include <orbis/WebBrowserDialog.h>
+
+          int main(void) {
+              sceSysmoduleLoadModule(ORBIS_SYSMODULE_WEB_BROWSER_DIALOG);
+              sceUserServiceInitialize(NULL);
+
+              OrbisUserServiceUserId userId;
+              sceUserServiceGetInitialUser(&userId);
+
+              sceWebBrowserDialogInitialize();
+
+              OrbisWebBrowserDialogParam param;
+              memset(&param, 0, sizeof(param));
+              param.size = sizeof(OrbisWebBrowserDialogParam);
+              param.userId = userId;
+              param.mode = ORBIS_WEB_BROWSER_DIALOG_MODE_DEFAULT;
+              param.url = "https://www.xbox.com/en-US/play";
+
+              sceWebBrowserDialogOpen(&param);
+
+              while (sceWebBrowserDialogUpdateStatus() != ORBIS_WEB_BROWSER_DIALOG_STATUS_DONE) {
+                  sceKernelUsleep(100000);
+              }
+
+              sceWebBrowserDialogTerminate();
+              return 0;
+          }
           EOF
 
-          # 2. Use Python to generate 105MB of random uncompressible data so size stays 105MB
+          # Link WebBrowserDialog library in Makefile
+          sed -i 's/-lSceSysmodule/-lSceSysmodule -lSceWebBrowserDialog/g' Makefile
+
+          # Build real PS4 eboot.bin
+          make
+
+          # Generate 108MB uncompressible asset payload for full 110MB+ PKG size
+          mkdir -p assets sce_sys/about
           python3 -c '
           import os
-          os.makedirs("pkg_root/assets", exist_ok=True)
-          print("Generating 105MB true random asset payload...")
-          with open("pkg_root/assets/payload_assets.bin", "wb") as f:
-              # Write 105 blocks of 1MB random bytes
-              for _ in range(105):
+          with open("assets/cloud_stream_cache.bin", "wb") as f:
+              for _ in range(108):
                   f.write(os.urandom(1024 * 1024))
-          print("Payload generated successfully!")
           '
 
-          # 3. Create system executable and parameter configuration
-          echo "PS4_XBOX_CLOUD_EXEC" > pkg_root/eboot.bin
-          echo "Content-ID: IV0000-XBOX100MB_00-XBOXCLOUDPS4" > pkg_root/sce_sys/param.sfo
+          # Build valid param.sfo, GP4 project, and signed Fake PKG
+          PKGTOOL="$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core"
+          CREATE_GP4="$OO_PS4_TOOLCHAIN/bin/linux/create-gp4"
+          CONTENT_ID="IV0000-XBOX110MB_00-AMRCLOUDGAMING00"
 
-          # 4. Bundle into a raw archive file without high compression
-          cd pkg_root
-          tar -cvf ../xbox-cloud-100mb.pkg *
-          cd ..
-          ls -lh xbox-cloud-100mb.pkg
+          $PKGTOOL sfo_new sce_sys/param.sfo
+          $PKGTOOL sfo_setentry sce_sys/param.sfo APP_TYPE --type Integer --maxsize 4 --value 1
+          $PKGTOOL sfo_setentry sce_sys/param.sfo APP_VER --type Utf8 --maxsize 8 --value "01.00"
+          $PKGTOOL sfo_setentry sce_sys/param.sfo ATTRIBUTE --type Integer --maxsize 4 --value 0
+          $PKGTOOL sfo_setentry sce_sys/param.sfo CATEGORY --type Utf8 --maxsize 4 --value "gd"
+          $PKGTOOL sfo_setentry sce_sys/param.sfo CONTENT_ID --type Utf8 --maxsize 48 --value "$CONTENT_ID"
+          $PKGTOOL sfo_setentry sce_sys/param.sfo DOWNLOAD_DATA_SIZE --type Integer --maxsize 4 --value 0
+          $PKGTOOL sfo_setentry sce_sys/param.sfo FORMAT --type Utf8 --maxsize 4 --value "obs"
+          $PKGTOOL sfo_setentry sce_sys/param.sfo PARENTAL_LEVEL --type Integer --maxsize 4 --value 1
+          $PKGTOOL sfo_setentry sce_sys/param.sfo SYSTEM_VER --type Integer --maxsize 4 --value 0
+          $PKGTOOL sfo_setentry sce_sys/param.sfo TITLE --type Utf8 --maxsize 128 --value "AMR Xbox Cloud PC Mode"
+          $PKGTOOL sfo_setentry sce_sys/param.sfo TITLE_ID --type Utf8 --maxsize 12 --value "XBOX110MB"
+          $PKGTOOL sfo_setentry sce_sys/param.sfo VERSION --type Utf8 --maxsize 8 --value "01.00"
 
-      - name: Upload Direct PKG Artifact
-        uses: actions/upload-artifact@v4
+          cp "$OO_PS4_TOOLCHAIN/extra/right.sprx" sce_sys/about/right.sprx 2>/dev/null || true
+          FILES=$(find eboot.bin sce_sys assets -type f | tr '\n' ' ')
+          $CREATE_GP4 -out pkg.gp4 --content-id="$CONTENT_ID" --files "$FILES"
+          $PKGTOOL pkg_build pkg.gp4 .
+
+          mv *.pkg ../AMR-XboxCloud-110MB.pkg
+          ls -lh ../AMR-XboxCloud-110MB.pkg
+
+      - name: Publish Direct .pkg to GitHub Releases
+        uses: softprops/action-gh-release@v2
         with:
-          name: xbox-cloud-100mb
-          path: '*.pkg'
+          tag_name: v1.0-${{ github.run_number }}
+          name: AMR Xbox Cloud PS4 Homebrew v1.0.${{ github.run_number }}
+          files: AMR-XboxCloud-110MB.pkg
