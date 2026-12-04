@@ -69,17 +69,35 @@ jobs:
           mkdir -p staging/sce_sys/about staging/sce_module
           cp eboot.bin staging/eboot.bin
 
-          ICON=$(find . "$OO_PS4_TOOLCHAIN" -name "icon0.png" | head -n 1)
           RIGHT=$(find . "$OO_PS4_TOOLCHAIN" \( -name "right.sprx" -o -name "right.prx" \) | head -n 1)
           LIBC=$(find . "$OO_PS4_TOOLCHAIN" -name "libc.prx" | head -n 1)
           FIOS2=$(find . "$OO_PS4_TOOLCHAIN" -name "libSceFios2.prx" | head -n 1)
 
-          [ -n "$ICON" ] && cp "$ICON" staging/sce_sys/icon0.png
           [ -n "$RIGHT" ] && cp "$RIGHT" staging/sce_sys/about/right.sprx
           [ -n "$LIBC" ] && cp "$LIBC" staging/sce_module/libc.prx
           [ -n "$FIOS2" ] && cp "$FIOS2" staging/sce_module/libSceFios2.prx
 
           cd staging
+
+          python3 - << 'EOF'
+          import zlib, struct
+          w, h = 512, 512
+          rows = []
+          for y in range(h):
+              row = bytearray([0])
+              for x in range(w):
+                  if 156 <= x <= 356 and 156 <= y <= 356:
+                      row.extend((240, 244, 255, 255))
+                  else:
+                      row.extend((int(20 + 40 * x / w), int(50 + 90 * y / h), int(140 + 100 * (x + y) / (w + h)), 255))
+              rows.append(bytes(row))
+          raw = b"".join(rows)
+          def chunk(tag, data):
+              return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+          ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+          png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b"")
+          open("sce_sys/icon0.png", "wb").write(png)
+          EOF
 
           CONTENT_ID="IV0000-${TITLE_ID}_00-HOMEBREW00000001"
           PKGTOOL="$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core"
@@ -96,8 +114,8 @@ jobs:
           "$PKGTOOL" sfo_setentry sce_sys/param.sfo TITLE_ID --type Utf8 --maxsize 12 --value "$TITLE_ID"
           "$PKGTOOL" sfo_setentry sce_sys/param.sfo VERSION --type Utf8 --maxsize 8 --value "01.00"
 
-          FILES="eboot.bin sce_sys/param.sfo"
-          for f in sce_sys/icon0.png sce_sys/about/right.sprx sce_module/libc.prx sce_module/libSceFios2.prx; do
+          FILES="eboot.bin sce_sys/param.sfo sce_sys/icon0.png"
+          for f in sce_sys/about/right.sprx sce_module/libc.prx sce_module/libSceFios2.prx; do
             if [ -f "$f" ]; then FILES="$FILES $f"; fi
           done
 
