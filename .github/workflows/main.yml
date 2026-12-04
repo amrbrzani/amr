@@ -86,10 +86,14 @@ jobs:
           for y in range(h):
               row = bytearray([0])
               for x in range(w):
-                  if 156 <= x <= 356 and 156 <= y <= 356:
-                      row.extend((240, 244, 255, 255))
+                  in_tri = 216 <= x <= 316 and abs(y - 256) <= 60 * (316 - x) / 100
+                  in_box = 96 <= x <= 416 and 146 <= y <= 366
+                  if in_tri:
+                      row.extend((255, 255, 255, 255))
+                  elif in_box:
+                      row.extend((225, 20, 20, 255))
                   else:
-                      row.extend((int(20 + 40 * x / w), int(50 + 90 * y / h), int(140 + 100 * (x + y) / (w + h)), 255))
+                      row.extend((18, 18, 18, 255))
               rows.append(bytes(row))
           raw = b"".join(rows)
           def chunk(tag, data):
