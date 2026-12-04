@@ -62,7 +62,7 @@ jobs:
         run: |
           set -e
           git clone --depth 1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git oo-src
-          cd oo-src/samples/hello_world
+          cd oo-src/samples/input
 
           make eboot.bin
 
@@ -72,10 +72,12 @@ jobs:
           RIGHT=$(find . "$OO_PS4_TOOLCHAIN" \( -name "right.sprx" -o -name "right.prx" \) | head -n 1)
           LIBC=$(find . "$OO_PS4_TOOLCHAIN" -name "libc.prx" | head -n 1)
           FIOS2=$(find . "$OO_PS4_TOOLCHAIN" -name "libSceFios2.prx" | head -n 1)
+          ASSETS_DIR=$(find . -maxdepth 2 -type d -name "assets" | head -n 1)
 
           [ -n "$RIGHT" ] && cp "$RIGHT" staging/sce_sys/about/right.sprx
           [ -n "$LIBC" ] && cp "$LIBC" staging/sce_module/libc.prx
           [ -n "$FIOS2" ] && cp "$FIOS2" staging/sce_module/libSceFios2.prx
+          [ -n "$ASSETS_DIR" ] && cp -r "$ASSETS_DIR" staging/assets
 
           cd staging
 
@@ -83,17 +85,28 @@ jobs:
           import zlib, struct
           w, h = 512, 512
           rows = []
+          clouds = [(195, 125, 52), (256, 105, 65), (320, 125, 48)]
           for y in range(h):
               row = bytearray([0])
               for x in range(w):
-                  in_tri = 216 <= x <= 316 and abs(y - 256) <= 60 * (316 - x) / 100
-                  in_box = 96 <= x <= 416 and 146 <= y <= 366
-                  if in_tri:
-                      row.extend((255, 255, 255, 255))
-                  elif in_box:
-                      row.extend((225, 20, 20, 255))
-                  else:
-                      row.extend((18, 18, 18, 255))
+                  r = int(18 + 20 * y / h)
+                  g = int(28 + 34 * y / h)
+                  b = int(48 + 48 * y / h)
+                  if y >= 210 and abs(x - 340) <= (y - 210) * 0.9:
+                      r, g, b = (45, 70, 95)
+                  if y >= 250 and abs(x - 180) <= (y - 250) * 0.95:
+                      r, g, b = (220, 232, 245) if y <= 292 else (24, 42, 62)
+                  in_cloud = (195 <= x <= 320 and 120 <= y <= 173) or any(
+                      (x - cx) ** 2 + (y - cy) ** 2 <= rad ** 2 for cx, cy, rad in clouds
+                  )
+                  if in_cloud:
+                      r, g, b = (228, 236, 246)
+                  elif 185 <= y <= 410 and (y % 48) < 22:
+                      for rx in (165, 205, 245, 285, 325, 355):
+                          if abs((x + (y % 48) // 2) - rx) <= 2:
+                              r, g, b = (120, 195, 255)
+                              break
+                  row.extend((r, g, b, 255))
               rows.append(bytes(row))
           raw = b"".join(rows)
           def chunk(tag, data):
@@ -122,6 +135,11 @@ jobs:
           for f in sce_sys/about/right.sprx sce_module/libc.prx sce_module/libSceFios2.prx; do
             if [ -f "$f" ]; then FILES="$FILES $f"; fi
           done
+          if [ -d "assets" ]; then
+            for af in $(find assets -type f); do
+              FILES="$FILES $af"
+            done
+          fi
 
           if [ "${SIZE_MB:-0}" -gt 0 ] 2>/dev/null; then
             head -c "$((SIZE_MB * 1048576))" /dev/urandom > data.bin
@@ -139,7 +157,7 @@ jobs:
           APP_TITLE: ${{ github.event.inputs.app_title }}
         run: |
           TAG="v1.0.${{ github.run_number }}"
-          PKG_FILE=$(ls oo-src/samples/hello_world/staging/*.pkg | head -n 1)
+          PKG_FILE=$(ls oo-src/samples/input/staging/*.pkg | head -n 1)
           PKG_SIZE=$(du -h "$PKG_FILE" | cut -f1)
           gh release create "$TAG" "$PKG_FILE" \
             --repo "${{ github.repository }}" \
