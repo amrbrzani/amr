@@ -29,7 +29,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang-18 lld-18 build-essential wget git
+          sudo apt-get install -y clang-18 lld-18 llvm-18 build-essential wget git
           mkdir -p "$HOME/bin"
           ln -sf /usr/bin/clang-18 "$HOME/bin/clang"
           ln -sf /usr/bin/clang++-18 "$HOME/bin/clang++"
@@ -60,6 +60,7 @@ jobs:
           APP_TITLE: ${{ github.event.inputs.app_title }}
           SIZE_MB: ${{ github.event.inputs.size_mb }}
         run: |
+          set -e
           git clone --depth 1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git oo-src
           APP_DIR=$(dirname "$(find oo-src/samples/hello_world -name Makefile | head -n 1)")
           cp -r "$APP_DIR" app
