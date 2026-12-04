@@ -1,4 +1,4 @@
-name: Build and Release PS4 PKG
+name: PS4 youtub 
 
 on:
   workflow_dispatch:
@@ -62,12 +62,27 @@ jobs:
         run: |
           set -e
           git clone --depth 1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git oo-src
-          APP_DIR=$(dirname "$(find oo-src/samples/hello_world -name Makefile | head -n 1)")
-          cp -r "$APP_DIR" app
-          cd app
+          cp -r oo-src/samples/hello_world hello_world
+          cd hello_world
 
           make
-          rm -f *.pkg pkg.gp4
+
+          EBOOT=$(find . -name "eboot.bin" | head -n 1)
+          PARAM=$(find . -name "param.sfo" | head -n 1)
+          ICON=$(find . -name "icon0.png" | head -n 1)
+          RIGHT=$(find . -name "right.sprx" -o -name "right.prx" | head -n 1)
+          LIBC=$(find . -name "libc.prx" | head -n 1)
+          FIOS2=$(find . -name "libSceFios2.prx" | head -n 1)
+
+          mkdir -p staging/sce_sys/about staging/sce_module
+          cp "$EBOOT" staging/eboot.bin
+          cp "$PARAM" staging/sce_sys/param.sfo
+          [ -n "$ICON" ] && cp "$ICON" staging/sce_sys/icon0.png
+          [ -n "$RIGHT" ] && cp "$RIGHT" "staging/sce_sys/about/$(basename "$RIGHT")"
+          [ -n "$LIBC" ] && cp "$LIBC" staging/sce_module/libc.prx
+          [ -n "$FIOS2" ] && cp "$FIOS2" staging/sce_module/libSceFios2.prx
+
+          cd staging
 
           CONTENT_ID="IV0000-${TITLE_ID}_00-HOMEBREW00000001"
           PKGTOOL="$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core"
@@ -76,8 +91,8 @@ jobs:
           "$PKGTOOL" sfo_setentry sce_sys/param.sfo CONTENT_ID --type Utf8 --maxsize 48 --value "$CONTENT_ID"
           "$PKGTOOL" sfo_setentry sce_sys/param.sfo TITLE --type Utf8 --maxsize 128 --value "$APP_TITLE"
 
-          FILES="eboot.bin"
-          for f in sce_sys/param.sfo sce_sys/icon0.png sce_sys/about/right.sprx sce_sys/about/right.prx sce_module/libc.prx sce_module/libSceFios2.prx; do
+          FILES="eboot.bin sce_sys/param.sfo"
+          for f in sce_sys/icon0.png sce_sys/about/right.sprx sce_sys/about/right.prx sce_module/libc.prx sce_module/libSceFios2.prx; do
             if [ -f "$f" ]; then FILES="$FILES $f"; fi
           done
 
@@ -97,7 +112,7 @@ jobs:
           APP_TITLE: ${{ github.event.inputs.app_title }}
         run: |
           TAG="v1.0.${{ github.run_number }}"
-          PKG_FILE=$(ls app/*.pkg | head -n 1)
+          PKG_FILE=$(ls hello_world/staging/*.pkg | head -n 1)
           PKG_SIZE=$(du -h "$PKG_FILE" | cut -f1)
           gh release create "$TAG" "$PKG_FILE" \
             --repo "${{ github.repository }}" \
