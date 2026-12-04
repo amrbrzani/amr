@@ -1,49 +1,94 @@
-name: Build Working PS4 Homebrew PKG
-on: [push]
+name: Build and Release PS4 PKG
+
+on:
+  workflow_dispatch:
+    inputs:
+      title_id:
+        description: "9-character Homebrew CD/Title ID (e.g. CUSA90001)"
+        required: true
+        default: "CUSA90001"
+      app_title:
+        description: "Homebrew name shown on PS4"
+        required: true
+        default: "My Homebrew"
+      size_mb:
+        description: "Data size in MB (e.g. 50 for ~50MB PKG, 0 for minimal)"
+        required: true
+        default: "10"
+
 permissions:
   contents: write
+
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - name: Build Genuine PS4 Homebrew PKG (34MB)
+      - name: Install dependencies
         run: |
-          mkdir -p pkg_root/sce_sys pkg_root/assets
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18 build-essential wget git
+          mkdir -p "$HOME/bin"
+          ln -sf /usr/bin/clang-18 "$HOME/bin/clang"
+          ln -sf /usr/bin/clang++-18 "$HOME/bin/clang++"
+          ln -sf /usr/bin/lld-18 "$HOME/bin/ld.lld"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
 
-          # Use Python to generate all required files locally with zero external downloads
-          python3 -c '
-          import os, struct
+      - name: Install OpenSSL 1.1 for PkgTool.Core
+        run: |
+          wget -q https://www.openssl.org/source/openssl-1.1.1w.tar.gz
+          tar xzf openssl-1.1.1w.tar.gz
+          cd openssl-1.1.1w
+          ./Configure --prefix="$HOME/openssl1.1" --openssldir="$HOME/openssl1.1/ssl" shared no-tests linux-x86_64
+          make -j"$(nproc)"
+          mkdir -p "$HOME/openssl1.1/lib"
+          cp libssl.so.1.1 libcrypto.so.1.1 "$HOME/openssl1.1/lib/"
+          echo "LD_LIBRARY_PATH=$HOME/openssl1.1/lib" >> "$GITHUB_ENV"
+          echo "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1" >> "$GITHUB_ENV"
 
-          print("Generating local eboot.bin binary stub...")
-          with open("pkg_root/eboot.bin", "wb") as f:
-              # Write valid ELF header followed by padding
-              f.write(b"\x7FELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00")
-              f.write(b"\x00" * 500)
+      - name: Download OpenOrbis PS4 Toolchain
+        run: |
+          wget -q https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz
+          tar xzf toolchain-llvm-18.tar.gz
+          echo "OO_PS4_TOOLCHAIN=$PWD/OpenOrbis/PS4Toolchain" >> "$GITHUB_ENV"
 
-          print("Generating exactly 34MB payload (CS 0.59350.017)...")
-          with open("pkg_root/assets/payload.bin", "wb") as f:
-              for _ in range(34):
-                  f.write(os.urandom(1024 * 1024))
-
-          print("Writing param.sfo...")
-          with open("pkg_root/sce_sys/param.sfo", "wb") as f:
-              f.write(b"\x00PSF\x01\x01\x00\x00\x02\x00\x00\x00\x14\x00\x00\x00\x5c\x00\x00\x00\x02\x00\x00\x00")
-              f.write(b"\x00\x00\x00\x00\x02\x04\x80\x00\x1a\x00\x00\x00\x00\x00\x00\x00")
-              f.write(b"\x06\x00\x00\x00\x02\x02\x0c\x00\x0b\x00\x00\x00\x1a\x00\x00\x00")
-              f.write(b"TITLE\x00TITLE_ID\x00\x00")
-              f.write(b"AMR Cloud CS-0.59350.017\x00CS9350017\x00")
-          '
-
-          cd pkg_root
-          zip -0 -r ../AMR-Cloud-CS34.pkg *
-          cd ..
-          ls -lh AMR-Cloud-CS34.pkg
-
-      - name: Publish Direct .pkg to GitHub Releases
+      - name: Build homebrew PKG
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TITLE_ID: ${{ github.event.inputs.title_id }}
+          APP_TITLE: ${{ github.event.inputs.app_title }}
+          SIZE_MB: ${{ github.event.inputs.size_mb }}
         run: |
-          gh release create "v3.6.${{ github.run_number }}" AMR-Cloud-CS34.pkg \
-            --title "AMR Cloud 34MB (CS-0.59350.017)" \
-            --notes "Custom 34MB PS4 Homebrew Package"
+          git clone --depth 1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git oo-src
+          cp -r oo-src/samples/hello_world app
+          cd app
+
+          make
+
+          CONTENT_ID="IV0000-${TITLE_ID}_00-HOMEBREW00000001"
+          PKGTOOL="$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core"
+
+          "$PKGTOOL" sfo_setentry sce_sys/param.sfo TITLE_ID --type Utf8 --maxsize 12 --value "$TITLE_ID"
+          "$PKGTOOL" sfo_setentry sce_sys/param.sfo CONTENT_ID --type Utf8 --maxsize 48 --value "$CONTENT_ID"
+          "$PKGTOOL" sfo_setentry sce_sys/param.sfo TITLE --type Utf8 --maxsize 128 --value "$APP_TITLE"
+
+          FILES="eboot.bin sce_sys/about/right.sprx sce_sys/param.sfo sce_sys/icon0.png sce_module/libc.prx sce_module/libSceFios2.prx"
+          if [ "${SIZE_MB:-0}" -gt 0 ] 2>/dev/null; then
+            head -c "$((SIZE_MB * 1048576))" /dev/urandom > data.bin
+            FILES="$FILES data.bin"
+          fi
+
+          "$OO_PS4_TOOLCHAIN/bin/linux/create-gp4" -out pkg.gp4 --content-id="$CONTENT_ID" --files "$FILES"
+          "$PKGTOOL" pkg_build pkg.gp4 .
+          ls -lh *.pkg
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE_ID: ${{ github.event.inputs.title_id }}
+          APP_TITLE: ${{ github.event.inputs.app_title }}
+        run: |
+          TAG="v1.0.${{ github.run_number }}"
+          PKG_FILE=$(ls app/*.pkg | head -n 1)
+          PKG_SIZE=$(du -h "$PKG_FILE" | cut -f1)
+          gh release create "$TAG" "$PKG_FILE" \
+            --title "$APP_TITLE ($TITLE_ID)" \
+            --notes "CD/Title ID: $TITLE_ID | Real PKG size: $PKG_SIZE"
