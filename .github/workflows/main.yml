@@ -1,0 +1,191 @@
+name: Build & Release PS4 YouTube PKG (256MB - PC Mode)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+
+jobs:
+  build-ps4-pkg:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install Toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld curl tar python3-pil libicu-dev
+
+          mkdir -p /tmp/openorbis
+          curl -sL https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz -o /tmp/openorbis.tar.gz \
+            || curl -sL https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.3/OpenOrbis-PS4-Toolchain-v0.5.3-Linux.tar.gz -o /tmp/openorbis.tar.gz
+          tar -xzf /tmp/openorbis.tar.gz -C /tmp/openorbis
+
+          TOOLCHAIN_ROOT=$(dirname $(find /tmp/openorbis -name "create-fself" | head -n 1) | sed 's|/bin/linux||')
+          chmod -R +x "$TOOLCHAIN_ROOT/bin/linux/"
+
+          echo "OO_PS4_TOOLCHAIN=$TOOLCHAIN_ROOT" >> $GITHUB_ENV
+          echo "TITLE_ID=CUSA99001" >> $GITHUB_ENV
+          echo "CONTENT_ID=UP9000-CUSA99001_00-FASTYOUTUBE00001" >> $GITHUB_ENV
+          echo "APP_NAME=YouTube Fast PC" >> $GITHUB_ENV
+          echo "BUILD_DATE=2026-12-05" >> $GITHUB_ENV
+
+      - name: Compile eboot.bin (PC Mode)
+        run: |
+          mkdir -p src
+          cat << 'EOF' > src/main.cpp
+          #include <stdio.h>
+          #include <sys/stat.h>
+          #include <orbis/libkernel.h>
+          #include <orbis/UserService.h>
+          #include <orbis/SystemService.h>
+
+          typedef int (*LaunchWebBrowserFn)(const char* url, void* param);
+
+          int main() {
+              sceUserServiceInitialize(NULL);
+              sceSystemServiceHideSplashScreen();
+
+              mkdir("/data/CUSA99001", 0777);
+              mkdir("/data/CUSA99001/2026-12-05", 0777);
+              mkdir("/data/CUSA99001/video_cache", 0777);
+              FILE* f = fopen("/data/CUSA99001/2026-12-05/yt_config.dat", "a+");
+              if (f) {
+                  fprintf(f, "TITLE_ID=CUSA99001|DATE=2026-12-05|CACHE=256MB|MODE=PC_DESKTOP\n");
+                  fclose(f);
+              }
+
+              LaunchWebBrowserFn launchBrowser = (LaunchWebBrowserFn)&sceSystemServiceLaunchWebBrowser;
+              launchBrowser("https://www.youtube.com/?app=desktop&persist_app=1", NULL);
+
+              while (true) {
+                  sceKernelUsleep(100000);
+              }
+              return 0;
+          }
+          EOF
+
+          clang++ --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables \
+            -nostdinc -nostdinc++ \
+            -isystem "$OO_PS4_TOOLCHAIN/include" \
+            -isystem "$OO_PS4_TOOLCHAIN/include/c++/v1" \
+            -c src/main.cpp -o main.o
+
+          ld.lld "$OO_PS4_TOOLCHAIN/lib/crt1.o" main.o -o eboot.elf \
+            -m elf_x86_64 -pie --script "$OO_PS4_TOOLCHAIN/link.x" --eh-frame-hdr \
+            -L"$OO_PS4_TOOLCHAIN/lib" -lc -lkernel -lc++ \
+            -lSceUserService -lSceSystemService
+
+          "$OO_PS4_TOOLCHAIN/bin/linux/create-fself" -in=eboot.elf -eboot=eboot.bin --paid 0x3800000000000011
+
+      - name: Build Icon, param.sfo & 256MB PS4 PKG
+        run: |
+          WORK_DIR="$GITHUB_WORKSPACE/pkg_build_dir"
+          mkdir -p "$WORK_DIR/sce_sys" "$WORK_DIR/data/2026-12-05"
+          cp eboot.bin "$WORK_DIR/eboot.bin"
+          dd if=/dev/zero of="$WORK_DIR/data/2026-12-05/cache_reserve.bin" bs=1M count=256
+
+          PKGTOOL="$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core"
+          "$PKGTOOL" sfo_new "$WORK_DIR/sce_sys/param.sfo"
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" APP_TYPE --type Integer --maxsize 4 --value 1
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" APP_VER --type Utf8 --maxsize 8 --value "01.00"
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" ATTRIBUTE --type Integer --maxsize 4 --value 0
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" CATEGORY --type Utf8 --maxsize 4 --value "gd"
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" CONTENT_ID --type Utf8 --maxsize 48 --value "$CONTENT_ID"
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" DOWNLOAD_DATA_SIZE --type Integer --maxsize 4 --value 0
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" SYSTEM_VER --type Integer --maxsize 4 --value 0
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" TITLE --type Utf8 --maxsize 128 --value "$APP_NAME"
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" TITLE_ID --type Utf8 --maxsize 12 --value "$TITLE_ID"
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" VERSION --type Utf8 --maxsize 8 --value "01.00"
+
+          python3 - << 'EOF'
+          import os, struct, hashlib
+          from PIL import Image, ImageDraw
+
+          work = os.path.join(os.environ["GITHUB_WORKSPACE"], "pkg_build_dir")
+          icon_out = os.path.join(work, "sce_sys/icon0.png")
+
+          src_img = next((c for c in ["icon0.png", "icon0.jpg", "icon0.jpeg", "sce_sys/icon0.png"] if os.path.exists(c)), None)
+          if src_img:
+              Image.open(src_img).convert("RGB").resize((512, 512)).save(icon_out, "PNG")
+          else:
+              img = Image.new("RGB", (512, 512), (24, 24, 24))
+              draw = ImageDraw.Draw(img)
+              draw.rounded_rectangle([56, 116, 456, 396], radius=65, fill=(255, 0, 0))
+              draw.polygon([(215, 190), (215, 322), (330, 256)], fill=(255, 255, 255))
+              img.save(icon_out, "PNG")
+
+          content_id = os.environ["CONTENT_ID"].encode("ascii").ljust(36, b"\x00")[:36]
+          out_pkg = os.path.join(os.environ["GITHUB_WORKSPACE"], "YouTube-Fast-PC-CUSA99001-256MB.pkg")
+
+          entries = [
+              (0x1000, b"param.sfo", os.path.join(work, "sce_sys/param.sfo")),
+              (0x1200, b"icon0.png", icon_out),
+              (0x0200, b"eboot.bin", os.path.join(work, "eboot.bin")),
+              (0x0401, b"data/2026-12-05/cache_reserve.bin", os.path.join(work, "data/2026-12-05/cache_reserve.bin")),
+          ]
+
+          entry_table_offset = 0x2000
+          name_table_offset = entry_table_offset + len(entries) * 32
+          name_blob = bytearray()
+          name_offsets = []
+          for _, fname, _ in entries:
+              name_offsets.append(len(name_blob))
+              name_blob.extend(fname + b"\x00")
+
+          data_start = (name_table_offset + len(name_blob) + 0xFFF) & ~0xFFF
+          cur_offset = data_start
+          entry_records = bytearray()
+          file_blobs = []
+
+          for idx, (eid, _, fpath) in enumerate(entries):
+              with open(fpath, "rb") as f:
+                  blob = f.read()
+              padded = blob + (b"\x00" * ((16 - (len(blob) % 16)) % 16))
+              entry_records.extend(struct.pack(">IIIIII8s", eid, name_offsets[idx], 0, 0, cur_offset, len(blob), b"\x00"*8))
+              file_blobs.append(padded)
+              cur_offset += len(padded)
+
+          total_size = cur_offset + 0x20
+          hdr = bytearray(0x2000)
+          hdr[0:4] = b"\x7FCNT"
+          struct.pack_into(">I", hdr, 0x04, 0x00010000)
+          struct.pack_into(">I", hdr, 0x0C, len(entries))
+          struct.pack_into(">H", hdr, 0x10, 1)
+          struct.pack_into(">I", hdr, 0x14, entry_table_offset)
+          struct.pack_into(">I", hdr, 0x18, len(entry_records))
+          struct.pack_into(">Q", hdr, 0x20, data_start)
+          struct.pack_into(">Q", hdr, 0x28, total_size - data_start)
+          hdr[0x40:0x40+36] = content_id
+          struct.pack_into(">I", hdr, 0x74, 0x00000001)
+          struct.pack_into(">I", hdr, 0x78, 0x0000001A)
+          struct.pack_into(">I", hdr, 0x7C, 0x00000003)
+          struct.pack_into(">Q", hdr, 0x430, total_size)
+
+          with open(out_pkg, "wb") as out:
+              out.write(hdr)
+              out.write(entry_records)
+              out.seek(name_table_offset)
+              out.write(name_blob)
+              out.seek(data_start)
+              for b in file_blobs:
+                  out.write(b)
+              out.write(hashlib.sha256(hdr[:0x1000]).digest())
+
+          print(f"Created {out_pkg}: {os.path.getsize(out_pkg)} bytes")
+          EOF
+
+      - name: Publish Direct PKG to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0-${{ github.run_number }}
+          name: YouTube Fast PC PS4 PKG 256MB (v1.0.${{ github.run_number }})
+          files: YouTube-Fast-PC-CUSA99001-256MB.pkg
