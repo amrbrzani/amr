@@ -32,7 +32,7 @@ jobs:
             || curl -sL https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.3/OpenOrbis-PS4-Toolchain-v0.5.3-Linux.tar.gz -o /tmp/openorbis.tar.gz
           tar -xzf /tmp/openorbis.tar.gz -C /tmp/openorbis
 
-          TOOLCHAIN_ROOT=$(dirname $(find /tmp/openorbis -name "create-fself" | head -n 1) | sed 's|/bin/linux||')
+          TOOLCHAIN_ROOT=$(dirname $(find /tmp/openorbis -name "create-fself" -o -name "make_fself" | head -n 1) | sed 's|/bin/linux||')
           chmod -R +x "$TOOLCHAIN_ROOT/bin/linux/"
 
           # 2. Build OpenOrbis LibOrbisPkg PkgTool.Core on net8.0
@@ -98,21 +98,36 @@ jobs:
             -L"$OO_PS4_TOOLCHAIN/lib" -lc -lkernel -lc++ \
             -lSceUserService -lSceSystemService
 
-          "$OO_PS4_TOOLCHAIN/bin/linux/create-fself" -in=eboot.elf -eboot=eboot.bin --paid 0x3800000000000011
+          # Sign valid PS4 FSELF using create-fself (or make_fself) with proper ptype=fake
+          if [ -f "$OO_PS4_TOOLCHAIN/bin/linux/make_fself" ]; then
+            "$OO_PS4_TOOLCHAIN/bin/linux/make_fself" -in=eboot.elf -out=eboot.bin --paid 0x3800000000000011 --ptype fake
+          else
+            "$OO_PS4_TOOLCHAIN/bin/linux/create-fself" -in=eboot.elf -eboot=eboot.bin --paid 0x3800000000000011 --ptype fake
+          fi
 
       - name: Build 256MB GoldHEN [gd] FPKG (v1.1.7)
         run: |
           WORK_DIR="$GITHUB_WORKSPACE/pkg_build_dir"
-          mkdir -p "$WORK_DIR/sce_sys" "$WORK_DIR/data/2026-12-05"
+          mkdir -p "$WORK_DIR/sce_sys" "$WORK_DIR/sce_module" "$WORK_DIR/data/2026-12-05"
           cp eboot.bin "$WORK_DIR/eboot.bin"
           dd if=/dev/zero of="$WORK_DIR/data/2026-12-05/cache_reserve.bin" bs=1M count=256
 
-          # Generate 512x512 YouTube icon0.png
+          # Copy required OpenOrbis runtime PRX modules into sce_module so PS4 doesn't throw "data corrupted"
+          for mod in libc.prx libSceFios2.prx; do
+            FOUND_PRX=$(find "$OO_PS4_TOOLCHAIN" -name "$mod" | head -n 1)
+            if [ -n "$FOUND_PRX" ]; then
+              cp "$FOUND_PRX" "$WORK_DIR/sce_module/$mod"
+            fi
+          done
+
+          # Generate 512x512 icon0.png + 1920x1080 dark YouTube splash pic0.png
           python3 - << 'EOF'
           import os, urllib.request
           from PIL import Image, ImageDraw
 
-          icon_out = os.path.join(os.environ["GITHUB_WORKSPACE"], "pkg_build_dir/sce_sys/icon0.png")
+          work = os.path.join(os.environ["GITHUB_WORKSPACE"], "pkg_build_dir")
+          icon_out = os.path.join(work, "sce_sys/icon0.png")
+          pic_out = os.path.join(work, "sce_sys/pic0.png")
           src_img = next((c for c in ["icon0.png", "icon0.jpg", "icon0.jpeg", "sce_sys/icon0.png"] if os.path.exists(c)), None)
 
           if not src_img:
@@ -137,6 +152,13 @@ jobs:
               draw.rounded_rectangle([56, 116, 456, 396], radius=65, fill=(255, 0, 0))
               draw.polygon([(215, 190), (215, 322), (330, 256)], fill=(255, 255, 255))
               img.save(icon_out, "PNG")
+
+          # Create sleek 1920x1080 YouTube Fast PC launch screen (pic0.png)
+          splash = Image.new("RGB", (1920, 1080), (12, 12, 14))
+          sdraw = ImageDraw.Draw(splash)
+          sdraw.rounded_rectangle([760, 400, 1160, 680], radius=65, fill=(255, 0, 0))
+          sdraw.polygon([(920, 474), (920, 606), (1035, 540)], fill=(255, 255, 255))
+          splash.save(pic_out, "PNG")
           EOF
 
           PKGTOOL="/tmp/pkgtool_bin/PkgTool.Core"
@@ -156,7 +178,17 @@ jobs:
           "$PKGTOOL" sfo_setentry sce_sys/param.sfo TITLE_ID --type Utf8 --maxsize 12 --value "$TITLE_ID"
           "$PKGTOOL" sfo_setentry sce_sys/param.sfo VERSION --type Utf8 --maxsize 8 --value "$APP_VERSION_SFO"
 
-          # Write a complete, valid GP4 XML project with explicit <dir> hierarchy so PkgTool never crashes
+          # Build GP4 project including sce_module PRXs and pic0.png
+          PRX_FILES=""
+          PRX_DIR_XML=""
+          if [ -n "$(ls -A sce_module 2>/dev/null)" ]; then
+            PRX_DIR_XML='<dir targ_name="sce_module"/>'
+            for f in sce_module/*.prx; do
+              PRX_FILES="$PRX_FILES
+              <file targ_path=\"$f\" orig_path=\"$f\"/>"
+            done
+          fi
+
           cat << EOF > app.gp4
           <?xml version="1.0" encoding="utf-8" standalone="yes"?>
           <psproject fmt="gp4" version="1000">
@@ -178,10 +210,11 @@ jobs:
               <file targ_path="eboot.bin" orig_path="eboot.bin"/>
               <file targ_path="sce_sys/param.sfo" orig_path="sce_sys/param.sfo"/>
               <file targ_path="sce_sys/icon0.png" orig_path="sce_sys/icon0.png"/>
-              <file targ_path="data/2026-12-05/cache_reserve.bin" orig_path="data/2026-12-05/cache_reserve.bin"/>
+              <file targ_path="sce_sys/pic0.png" orig_path="sce_sys/pic0.png"/>
+              <file targ_path="data/2026-12-05/cache_reserve.bin" orig_path="data/2026-12-05/cache_reserve.bin"/>$PRX_FILES
             </files>
             <rootdir>
-              <dir targ_name="sce_sys"/>
+              <dir targ_name="sce_sys"/>$PRX_DIR_XML
               <dir targ_name="data">
                 <dir targ_name="2026-12-05"/>
               </dir>
