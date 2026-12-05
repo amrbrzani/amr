@@ -1,188 +1,177 @@
-name: Build and Release PS4 PKG
+name: Build & Release PS4 YouTube PKG
 
 on:
+  push:
+    branches: [ main ]
   workflow_dispatch:
-    inputs:
-      title_id:
-        description: "9-character Homebrew CD/Title ID (e.g. CUSA90001)"
-        required: true
-        default: "CUSA90001"
-      app_title:
-        description: "Homebrew name shown on PS4"
-        required: true
-        default: "My Homebrew"
-      size_mb:
-        description: "Extra data size in MB (e.g. 10, 50, or 0 for minimal)"
-        required: true
-        default: "10"
 
 permissions:
   contents: write
 
 jobs:
-  build:
-    runs-on: ubuntu-24.04
+  build-ps4-pkg:
+    runs-on: ubuntu-latest
+    container:
+      image: openorbis/toolchain:latest
+
     steps:
-      - name: Checkout repo
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Install dependencies
+      - name: Configure Title ID & App Info
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang-18 lld-18 llvm-18 build-essential wget git python3-pil
-          mkdir -p "$HOME/bin"
-          ln -sf /usr/bin/clang-18 "$HOME/bin/clang"
-          ln -sf /usr/bin/clang++-18 "$HOME/bin/clang++"
-          ln -sf /usr/bin/lld-18 "$HOME/bin/ld.lld"
-          echo "$HOME/bin" >> "$GITHUB_PATH"
+          echo "OO_PS4_TOOLCHAIN=/usr/local/OpenOrbis/PS4Toolchain" >> $GITHUB_ENV
+          echo "TITLE_ID=CUSA99001" >> $GITHUB_ENV
+          echo "CONTENT_ID=UP9000-CUSA99001_00-FASTYOUTUBE00001" >> $GITHUB_ENV
+          echo "APP_NAME=YouTube & Google Fast" >> $GITHUB_ENV
 
-      - name: Install OpenSSL 1.1 for PkgTool.Core
+      - name: Generate C++ Source Code (main.cpp)
         run: |
-          wget -q https://www.openssl.org/source/openssl-1.1.1w.tar.gz
-          tar xzf openssl-1.1.1w.tar.gz
-          cd openssl-1.1.1w
-          ./Configure --prefix="$HOME/openssl1.1" --openssldir="$HOME/openssl1.1/ssl" shared no-tests linux-x86_64
-          make -j"$(nproc)"
-          mkdir -p "$HOME/openssl1.1/lib"
-          cp libssl.so.1.1 libcrypto.so.1.1 "$HOME/openssl1.1/lib/"
-          echo "LD_LIBRARY_PATH=$HOME/openssl1.1/lib" >> "$GITHUB_ENV"
-          echo "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1" >> "$GITHUB_ENV"
+          mkdir -p src
+          cat << 'EOF' > src/main.cpp
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <string.h>
+          #include <sys/stat.h>
+          #include <orbis/libkernel.h>
+          #include <orbis/UserService.h>
+          #include <orbis/SystemService.h>
+          #include <orbis/CommonDialog.h>
+          #include <orbis/WebBrowserDialog.h>
+          #include <orbis/Net.h>
+          #include <orbis/NetCtl.h>
+          #include <orbis/Http.h>
+          #include <orbis/Ssl.h>
 
-      - name: Download OpenOrbis PS4 Toolchain
-        run: |
-          wget -q https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz
-          tar xzf toolchain-llvm-18.tar.gz
-          echo "OO_PS4_TOOLCHAIN=$PWD/OpenOrbis/PS4Toolchain" >> "$GITHUB_ENV"
+          #define APP_DATA_DIR "/data/CUSA99001"
+          #define CACHE_CONFIG_FILE "/data/CUSA99001/config.dat"
 
-      - name: Build homebrew PKG
-        env:
-          TITLE_ID: ${{ github.event.inputs.title_id }}
-          APP_TITLE: ${{ github.event.inputs.app_title }}
-          SIZE_MB: ${{ github.event.inputs.size_mb }}
-        run: |
-          set -e
-          git clone --depth 1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git oo-src
-          cd oo-src/samples/input
+          void initAppData() {
+              mkdir(APP_DATA_DIR, 0777);
+              FILE* f = fopen(CACHE_CONFIG_FILE, "a+");
+              if (f) {
+                  fprintf(f, "CUSA99001_SESSION_ACTIVE\n");
+                  fclose(f);
+              }
+          }
 
-          make eboot.bin
+          int main() {
+              sceUserServiceInitialize(NULL);
+              sceSystemServiceHideSplashScreen();
+              initAppData();
 
-          mkdir -p staging/sce_sys/about staging/sce_module
-          cp eboot.bin staging/eboot.bin
+              // High-speed network, SSL & HTTP pool for fast video loading
+              sceNetInit();
+              sceNetCtlInit();
+              int sslCtx = sceSslInit(1024 * 1024 * 2);
+              int httpCtx = sceHttpInit(sceNetPoolCreate("FastYTPool", 64 * 1024, 0), sslCtx, 1024 * 1024 * 4);
 
-          RIGHT=$(find . "$OO_PS4_TOOLCHAIN" \( -name "right.sprx" -o -name "right.prx" \) | head -n 1)
-          LIBC=$(find . "$OO_PS4_TOOLCHAIN" -name "libc.prx" | head -n 1)
-          FIOS2=$(find . "$OO_PS4_TOOLCHAIN" -name "libSceFios2.prx" | head -n 1)
-          ASSETS_DIR=$(find . -maxdepth 2 -type d -name "assets" | head -n 1)
+              sceCommonDialogInitialize();
+              sceWebBrowserDialogInitialize();
 
-          [ -n "$RIGHT" ] && cp "$RIGHT" staging/sce_sys/about/right.sprx
-          [ -n "$LIBC" ] && cp "$LIBC" staging/sce_module/libc.prx
-          [ -n "$FIOS2" ] && cp "$FIOS2" staging/sce_module/libSceFios2.prx
-          [ -n "$ASSETS_DIR" ] && cp -r "$ASSETS_DIR" staging/assets
+              OrbisUserServiceUserId userId;
+              sceUserServiceGetInitialUser(&userId);
 
-          cd staging
+              OrbisWebBrowserDialogParam param;
+              memset(&param, 0, sizeof(param));
+              param.size = sizeof(param);
+              param.userId = userId;
+              param.mode = ORBIS_WEB_BROWSER_DIALOG_MODE_DEFAULT;
+              param.url = "https://www.youtube.com/tv";
 
-          python3 - << 'EOF'
-          import os, zlib, struct, math
+              OrbisWebBrowserDialogWebViewParam webParam;
+              memset(&webParam, 0, sizeof(webParam));
+              webParam.size = sizeof(webParam);
+              webParam.option = ORBIS_WEB_BROWSER_DIALOG_OPT_ENABLE_COOKIE | ORBIS_WEB_BROWSER_DIALOG_OPT_ENABLE_CACHE;
+              param.webViewParam = &webParam;
 
-          ws = os.environ.get("GITHUB_WORKSPACE", "")
-          used_custom = False
-          for name in ("icon0.png", "icon0.jpg", "icon0.jpeg"):
-              p = os.path.join(ws, name)
-              if os.path.exists(p):
-                  from PIL import Image
-                  Image.open(p).convert("RGBA").resize((512, 512)).save("sce_sys/icon0.png")
-                  used_custom = True
-                  break
+              sceWebBrowserDialogOpen(&param);
 
-          if not used_custom:
-              w, h = 512, 512
-              rows = []
-              clouds = [
-                  (130, 140, 44), (175, 125, 55), (220, 140, 40),
-                  (335, 175, 38), (378, 162, 48), (418, 176, 36),
-              ]
-              for y in range(h):
-                  row = bytearray([0])
-                  t = y / h
-                  if t < 0.45:
-                      k = t / 0.45
-                      sr = int(32 + (175 - 32) * k)
-                      sg = int(20 + (55 - 20) * k)
-                      sb = int(68 + (95 - 68) * k)
-                  else:
-                      k = (t - 0.45) / 0.55
-                      sr = int(175 + (250 - 175) * k)
-                      sg = int(55 + (145 - 55) * k)
-                      sb = int(95 + (55 - 95) * k)
-                  for x in range(w):
-                      r, g, b = sr, sg, sb
-                      d = math.hypot(x - 256, y - 305)
-                      if d <= 72:
-                          r, g, b = (255, 225, 125)
-                      elif d <= 125:
-                          glow = (125 - d) / 53.0 * 0.45
-                          r = min(255, int(r + (255 - r) * glow))
-                          g = min(255, int(g + (180 - g) * glow))
-                          b = min(255, int(b + (80 - b) * glow))
-                      in_c1 = (130 <= x <= 220 and 135 <= y <= 184)
-                      in_c2 = (335 <= x <= 418 and 170 <= y <= 213)
-                      if in_c1 or in_c2 or any((x - cx) ** 2 + (y - cy) ** 2 <= rad ** 2 for cx, cy, rad in clouds):
-                          r, g, b = (255, 210, 185) if y < 158 else (225, 145, 155)
-                      if y >= 285 and abs(x - 370) <= (y - 285) * 1.05:
-                          r, g, b = (38, 22, 52)
-                      if y >= 315 and abs(x - 160) <= (y - 315) * 1.1:
-                          r, g, b = (20, 12, 32)
-                      row.extend((r, g, b, 255))
-                  rows.append(bytes(row))
-              raw = b"".join(rows)
-              def chunk(tag, data):
-                  return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
-              ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
-              png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b"")
-              open("sce_sys/icon0.png", "wb").write(png)
+              bool onYouTube = true;
+              while (true) {
+                  OrbisCommonDialogStatus status = sceWebBrowserDialogUpdateStatus();
+                  if (status == ORBIS_COMMON_DIALOG_STATUS_FINISHED) {
+                      if (onYouTube) {
+                          param.url = "https://www.google.com";
+                          onYouTube = false;
+                      } else {
+                          param.url = "https://www.youtube.com/tv";
+                          onYouTube = true;
+                      }
+                      sceWebBrowserDialogOpen(&param);
+                  }
+                  sceKernelUsleep(16000);
+              }
+
+              sceWebBrowserDialogTerminate();
+              sceHttpTerm(httpCtx);
+              sceSslTerm(sslCtx);
+              return 0;
+          }
           EOF
 
-          CONTENT_ID="IV0000-${TITLE_ID}_00-HOMEBREW00000001"
-          PKGTOOL="$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core"
-
-          "$PKGTOOL" sfo_new sce_sys/param.sfo
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo APP_TYPE --type Integer --maxsize 4 --value 1
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo APP_VER --type Utf8 --maxsize 8 --value "01.00"
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo ATTRIBUTE --type Integer --maxsize 4 --value 0
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo CATEGORY --type Utf8 --maxsize 4 --value "gd"
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo CONTENT_ID --type Utf8 --maxsize 48 --value "$CONTENT_ID"
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo DOWNLOAD_DATA_SIZE --type Integer --maxsize 4 --value 0
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo SYSTEM_VER --type Integer --maxsize 4 --value 0
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo TITLE --type Utf8 --maxsize 128 --value "$APP_TITLE"
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo TITLE_ID --type Utf8 --maxsize 12 --value "$TITLE_ID"
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo VERSION --type Utf8 --maxsize 8 --value "01.00"
-
-          FILES="eboot.bin sce_sys/param.sfo sce_sys/icon0.png"
-          for f in sce_sys/about/right.sprx sce_module/libc.prx sce_module/libSceFios2.prx; do
-            if [ -f "$f" ]; then FILES="$FILES$f"; fi
-          done
-          if [ -d "assets" ]; then
-            for af in $(find assets -type f); do
-              FILES="$FILES$af"
-            done
-          fi
-
-          if [ "${SIZE_MB:-0}" -gt 0 ] 2>/dev/null; then
-            head -c "$((SIZE_MB * 1048576))" /dev/urandom > data.bin
-            FILES="$FILES data.bin"
-          fi
-
-          "$OO_PS4_TOOLCHAIN/bin/linux/create-gp4" -out pkg.gp4 --content-id="$CONTENT_ID" --files "$FILES"
-          "$PKGTOOL" pkg_build pkg.gp4 .
-          ls -lh *.pkg
-
-      - name: Create GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TITLE_ID: ${{ github.event.inputs.title_id }}
-          APP_TITLE: ${{ github.event.inputs.app_title }}
+      - name: Compile eboot.bin
         run: |
-          TAG="v1.0.${{ github.run_number }}"
-          PKG_FILE=$(ls oo-src/samples/input/staging/*.pkg | head -n 1)
-          PKG_SIZE=$(du -h "$PKG_FILE" | cut -f1)
-          gh release create "$TAG" "$PKG
+          clang++ -cc1 -triple x86_64-pc-freebsd12-elf -munwind-tables \
+            -I$OO_PS4_TOOLCHAIN/include -I$OO_PS4_TOOLCHAIN/include/c++/v1 \
+            -emit-obj -o main.o src/main.cpp
+
+          ld.lld $OO_PS4_TOOLCHAIN/lib/crt1.o main.o -o eboot.elf \
+            -m elf_x86_64 -pie --script $OO_PS4_TOOLCHAIN/link.x --eh-frame-hdr \
+            -L$OO_PS4_TOOLCHAIN/lib -lc -lkernel -lc++ \
+            -lSceUserService -lSceSystemService -lSceWebBrowserDialog \
+            -lSceCommonDialog -lSceNet -lSceNetCtl -lSceHttp -lSceSsl
+
+          $OO_PS4_TOOLCHAIN/bin/linux/create-fself -in=eboot.elf --out=eboot.bin --paid 0x3800000000000011
+
+      - name: Process Real YouTube Image & Build param.sfo
+        run: |
+          mkdir -p pkg/sce_sys
+          cp eboot.bin pkg/eboot.bin
+
+          python3 - << 'EOF'
+          import os, subprocess
+          subprocess.run(["pip", "install", "-q", "pillow"], check=False)
+          from PIL import Image
+
+          src_img = None
+          for candidate in ["icon0.png", "icon0.jpg", "icon0.jpeg", "sce_sys/icon0.png"]:
+              if os.path.exists(candidate):
+                  src_img = candidate
+                  break
+
+          if src_img:
+              img = Image.open(src_img).convert("RGB").resize((512, 512))
+              img.save("pkg/sce_sys/icon0.png", "PNG")
+          else:
+              img = Image.new("RGB", (512, 512), (220, 20, 20))
+              img.save("pkg/sce_sys/icon0.png", "PNG")
+          EOF
+
+          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core sfo_new pkg/sce_sys/param.sfo
+          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core sfo_setentry pkg/sce_sys/param.sfo APP_TYPE --type Integer --maxsize 4 --value 1
+          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core sfo_setentry pkg/sce_sys/param.sfo APP_VER --type Utf8 --maxsize 8 --value "01.00"
+          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core sfo_setentry pkg/sce_sys/param.sfo ATTRIBUTE --type Integer --maxsize 4 --value 0
+          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core sfo_setentry pkg/sce_sys/param.sfo CATEGORY --type Utf8 --maxsize 4 --value "gd"
+          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core sfo_setentry pkg/sce_sys/param.sfo CONTENT_ID --type Utf8 --maxsize 48 --value "$CONTENT_ID"
+          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core sfo_setentry pkg/sce_sys/param.sfo DOWNLOAD_DATA_SIZE --type Integer --maxsize 4 --value 0
+          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core sfo_setentry pkg/sce_sys/param.sfo SYSTEM_VER --type Integer --maxsize 4 --value 0
+          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core sfo_setentry pkg/sce_sys/param.sfo TITLE --type Utf8 --maxsize 128 --value "$APP_NAME"
+          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core sfo_setentry pkg/sce_sys/param.sfo TITLE_ID --type Utf8 --maxsize 12 --value "$TITLE_ID"
+          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core sfo_setentry pkg/sce_sys/param.sfo VERSION --type Utf8 --maxsize 8 --value "01.00"
+
+      - name: Build Final PS4 PKG
+        run: |
+          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core gp4_proj_create --content_id "$CONTENT_ID" --volume_type pkg_ps4_app --c_date 2026-12-05 --sfo_path pkg/sce_sys/param.sfo --out_path app.gp4
+          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core gp4_file_add --gp4_path app.gp4 --file_path pkg/eboot.bin --target_path eboot.bin
+          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core gp4_file_add --gp4_path app.gp4 --file_path pkg/sce_sys/param.sfo --target_path sce_sys/param.sfo
+          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core gp4_file_add --gp4_path app.gp4 --file_path pkg/sce_sys/icon0.png --target_path sce_sys/icon0.png
+          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core pkg_build app.gp4 .
+          mv *.pkg YouTube-Google-CUSA99001.pkg
+
+      - name: Publish Direct PKG to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0-${{ github.run_number }}
+          name: YouTube & Google PS4 PKG (v1.0.${{ github.run_number }})
+          files: YouTube-Google-CUSA99001.pkg
