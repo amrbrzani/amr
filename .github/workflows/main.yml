@@ -19,19 +19,12 @@ jobs:
       - name: Install Dependencies & OpenOrbis PS4 Toolchain
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq clang lld curl wget tar unzip python3-pil libicu-dev
+          sudo apt-get install -y -qq clang lld git python3-pil libicu-dev
 
-          mkdir -p /tmp/openorbis
-          TOOLCHAIN_URL=$(curl -s https://api.github.com/repos/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/latest | python3 -c "import sys, json; assets = json.load(sys.stdin)['assets']; print(next(a['browser_download_url'] for a in assets if 'Linux' in a['name'] and a['name'].endswith('.tar.gz')))")
-          echo "Downloading toolchain from: $TOOLCHAIN_URL"
-          wget -q "$TOOLCHAIN_URL" -O /tmp/openorbis.tar.gz
-          tar -xzf /tmp/openorbis.tar.gz -C /tmp/openorbis
+          git clone --depth 1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git /tmp/openorbis
+          chmod -R +x /tmp/openorbis/bin/linux/
 
-          # Locate root toolchain directory regardless of archive subfolder
-          TOOLCHAIN_ROOT=$(dirname $(find /tmp/openorbis -name "create-fself" | head -n 1) | sed 's|/bin/linux||')
-          chmod -R +x "$TOOLCHAIN_ROOT/bin/linux/"
-
-          echo "OO_PS4_TOOLCHAIN=$TOOLCHAIN_ROOT" >> $GITHUB_ENV
+          echo "OO_PS4_TOOLCHAIN=/tmp/openorbis" >> $GITHUB_ENV
           echo "TITLE_ID=CUSA99001" >> $GITHUB_ENV
           echo "CONTENT_ID=UP9000-CUSA99001_00-FASTYOUTUBE00001" >> $GITHUB_ENV
           echo "APP_NAME=YouTube Fast" >> $GITHUB_ENV
