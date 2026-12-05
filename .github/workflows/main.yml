@@ -1,4 +1,4 @@
-name: Build & Release Real PS4 FPKG (Real Size - PC Mode)
+name: Build & Release Real PS4 FPKG (256MB - PC Mode)
 
 on:
   push:
@@ -10,7 +10,6 @@ permissions:
 
 env:
   DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
-  DOTNET_ROLL_FORWARD: "Major"
 
 jobs:
   build-ps4-pkg:
@@ -20,12 +19,17 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Install OpenOrbis Toolchain & Official Linux PkgTool.Core
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Install OpenOrbis Toolchain & Build Real PkgTool.Core
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq clang lld curl unzip tar python3-pil
+          sudo apt-get install -y -qq clang lld curl tar git python3-pil
 
-          # 1. OpenOrbis PS4 Toolchain (for compiling eboot.bin)
+          # 1. OpenOrbis PS4 Toolchain (compiles eboot.bin)
           mkdir -p /tmp/openorbis
           curl -sL https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz -o /tmp/openorbis.tar.gz \
             || curl -sL https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.3/OpenOrbis-PS4-Toolchain-v0.5.3-Linux.tar.gz -o /tmp/openorbis.tar.gz
@@ -34,11 +38,13 @@ jobs:
           TOOLCHAIN_ROOT=$(dirname $(find /tmp/openorbis -name "create-fself" | head -n 1) | sed 's|/bin/linux||')
           chmod -R +x "$TOOLCHAIN_ROOT/bin/linux/"
 
-          # 2. Precompiled Linux LibOrbisPkg PkgTool.Core v0.2.231 (real GoldHEN FPKG builder)
-          mkdir -p /tmp/liborbis
-          curl -fSL "https://github.com/maxton/LibOrbisPkg/releases/download/v0.2/PkgTool.Core-linux-x64-0.2.231.zip" -o /tmp/pkgtool.zip
-          unzip -qo /tmp/pkgtool.zip -d /tmp/liborbis
-          chmod +x /tmp/liborbis/PkgTool.Core
+          # 2. Build OpenOrbis LibOrbisPkg PkgTool.Core overriding TargetFrameworks=net8.0
+          git clone --depth 1 https://github.com/OpenOrbis/LibOrbisPkg.git /tmp/LibOrbisPkg
+          dotnet publish /tmp/LibOrbisPkg/PkgTool.Core/PkgTool.Core.csproj \
+            -c Release \
+            -p:TargetFrameworks=net8.0 \
+            -p:TargetFramework=net8.0 \
+            -o /tmp/pkgtool_bin
 
           echo "OO_PS4_TOOLCHAIN=$TOOLCHAIN_ROOT" >> $GITHUB_ENV
           echo "TITLE_ID=CUSA99001" >> $GITHUB_ENV
@@ -68,7 +74,7 @@ jobs:
               mkdir("/data/CUSA99001/video_cache", 0777);
               FILE* f = fopen("/data/CUSA99001/2026-12-05/yt_config.dat", "a+");
               if (f) {
-                  fprintf(f, "TITLE_ID=CUSA99001|CATEGORY=gd|DATE=2026-12-05|MODE=PC_DESKTOP\n");
+                  fprintf(f, "TITLE_ID=CUSA99001|CATEGORY=gd|DATE=2026-12-05|CACHE=256MB|MODE=PC_DESKTOP\n");
                   fclose(f);
               }
 
@@ -96,13 +102,14 @@ jobs:
 
           "$OO_PS4_TOOLCHAIN/bin/linux/create-fself" -in=eboot.elf -eboot=eboot.bin --paid 0x3800000000000011
 
-      - name: Build Real Size GoldHEN [gd] FPKG with Official YouTube Icon
+      - name: Build 256MB GoldHEN [gd] FPKG
         run: |
           WORK_DIR="$GITHUB_WORKSPACE/pkg_build_dir"
-          mkdir -p "$WORK_DIR/sce_sys"
+          mkdir -p "$WORK_DIR/sce_sys" "$WORK_DIR/data/2026-12-05"
           cp eboot.bin "$WORK_DIR/eboot.bin"
+          dd if=/dev/zero of="$WORK_DIR/data/2026-12-05/cache_reserve.bin" bs=1M count=256
 
-          # Fetch real YouTube icon (or generate clean 512x512 YouTube emblem if offline)
+          # Generate 512x512 YouTube icon0.png
           python3 - << 'EOF'
           import os, urllib.request
           from PIL import Image, ImageDraw
@@ -134,7 +141,8 @@ jobs:
               img.save(icon_out, "PNG")
           EOF
 
-          PKGTOOL="/tmp/liborbis/PkgTool.Core"
+          PKGTOOL="/tmp/pkgtool_bin/PkgTool.Core"
+          chmod +x "$PKGTOOL"
           cd "$WORK_DIR"
 
           # Create official PS4 [gd] param.sfo
@@ -150,21 +158,22 @@ jobs:
           "$PKGTOOL" sfo_setentry sce_sys/param.sfo TITLE_ID --type Utf8 --maxsize 12 --value "$TITLE_ID"
           "$PKGTOOL" sfo_setentry sce_sys/param.sfo VERSION --type Utf8 --maxsize 8 --value "01.00"
 
-          # Create GP4 project and build genuine encrypted Fake PKG (real file size, zero fake padding)
+          # Create GP4 project and build genuine encrypted 256MB Fake PKG for GoldHEN
           "$PKGTOOL" gp4_proj_create --content_id "$CONTENT_ID" --volume_type pkg_ps4_app --c_date "$BUILD_DATE" --sfo_path sce_sys/param.sfo --out_path app.gp4
           "$PKGTOOL" gp4_file_add --gp4_path app.gp4 --file_path eboot.bin --target_path eboot.bin
           "$PKGTOOL" gp4_file_add --gp4_path app.gp4 --file_path sce_sys/param.sfo --target_path sce_sys/param.sfo
           "$PKGTOOL" gp4_file_add --gp4_path app.gp4 --file_path sce_sys/icon0.png --target_path sce_sys/icon0.png
+          "$PKGTOOL" gp4_file_add --gp4_path app.gp4 --file_path data/2026-12-05/cache_reserve.bin --target_path data/2026-12-05/cache_reserve.bin
 
           "$PKGTOOL" pkg_build app.gp4 "$GITHUB_WORKSPACE"
 
           cd "$GITHUB_WORKSPACE"
-          mv *.pkg YouTube-Fast-PC-CUSA99001.pkg
-          ls -lh YouTube-Fast-PC-CUSA99001.pkg
+          mv *.pkg YouTube-Fast-PC-CUSA99001-256MB.pkg
+          ls -lh YouTube-Fast-PC-CUSA99001-256MB.pkg
 
       - name: Publish Direct PKG to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0-${{ github.run_number }}
-          name: YouTube Fast PC PS4 PKG (v1.0.${{ github.run_number }})
-          files: YouTube-Fast-PC-CUSA99001.pkg
+          name: YouTube Fast PC PS4 PKG 256MB (v1.0.${{ github.run_number }})
+          files: YouTube-Fast-PC-CUSA99001-256MB.pkg
