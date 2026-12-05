@@ -16,22 +16,28 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Install Dependencies & Official OpenOrbis PS4 Toolchain
+      - name: Install Dependencies & OpenOrbis PS4 Toolchain
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq clang lld wget tar unzip python3-pil
-          
+          sudo apt-get install -y -qq clang lld curl wget tar unzip python3-pil libicu-dev
+
           mkdir -p /tmp/openorbis
-          wget -q https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.3/OpenOrbis-PS4-Toolchain-v0.5.3.tar.gz -O /tmp/openorbis.tar.gz
+          TOOLCHAIN_URL=$(curl -s https://api.github.com/repos/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/latest | python3 -c "import sys, json; assets = json.load(sys.stdin)['assets']; print(next(a['browser_download_url'] for a in assets if 'Linux' in a['name'] and a['name'].endswith('.tar.gz')))")
+          echo "Downloading toolchain from: $TOOLCHAIN_URL"
+          wget -q "$TOOLCHAIN_URL" -O /tmp/openorbis.tar.gz
           tar -xzf /tmp/openorbis.tar.gz -C /tmp/openorbis
-          chmod -R +x /tmp/openorbis/bin/linux/
-          
-          echo "OO_PS4_TOOLCHAIN=/tmp/openorbis" >> $GITHUB_ENV
+
+          # Locate root toolchain directory regardless of archive subfolder
+          TOOLCHAIN_ROOT=$(dirname $(find /tmp/openorbis -name "create-fself" | head -n 1) | sed 's|/bin/linux||')
+          chmod -R +x "$TOOLCHAIN_ROOT/bin/linux/"
+
+          echo "OO_PS4_TOOLCHAIN=$TOOLCHAIN_ROOT" >> $GITHUB_ENV
           echo "TITLE_ID=CUSA99001" >> $GITHUB_ENV
           echo "CONTENT_ID=UP9000-CUSA99001_00-FASTYOUTUBE00001" >> $GITHUB_ENV
           echo "APP_NAME=YouTube Fast" >> $GITHUB_ENV
+          echo "BUILD_DATE=2026-12-05" >> $GITHUB_ENV
 
-      - name: Generate C++ Source Code (YouTube Only + Fast Local Cache)
+      - name: Generate C++ Source Code (YouTube Only + Own Data Folder)
         run: |
           mkdir -p src
           cat << 'EOF' > src/main.cpp
@@ -49,17 +55,17 @@ jobs:
           #include <orbis/Http.h>
           #include <orbis/Ssl.h>
 
-          // Dedicated app data & video cache folder on PS4 HDD
+          // Dedicated PS4 HDD data & cache folders for CUSA99001
           #define APP_DATA_DIR "/data/CUSA99001"
           #define APP_CACHE_DIR "/data/CUSA99001/video_cache"
-          #define CACHE_CONFIG_FILE "/data/CUSA99001/session.dat"
+          #define APP_DATA_FILE "/data/CUSA99001/yt_data.bin"
 
           void initAppData() {
               mkdir(APP_DATA_DIR, 0777);
               mkdir(APP_CACHE_DIR, 0777);
-              FILE* f = fopen(CACHE_CONFIG_FILE, "a+");
+              FILE* f = fopen(APP_DATA_FILE, "a+");
               if (f) {
-                  fprintf(f, "CUSA99001_YT_CACHE_READY\n");
+                  fprintf(f, "TITLE_ID=CUSA99001|DATE=2026-12-05|CACHE=ENABLED\n");
                   fclose(f);
               }
           }
@@ -82,7 +88,7 @@ jobs:
               OrbisUserServiceUserId userId;
               sceUserServiceGetInitialUser(&userId);
 
-              // Launch YouTube TV directly (Hardware-accelerated video + zero Google screen)
+              // Direct YouTube TV interface (fast hardware-accelerated video, no Google screen)
               OrbisWebBrowserDialogParam param;
               memset(&param, 0, sizeof(param));
               param.size = sizeof(param);
@@ -90,7 +96,6 @@ jobs:
               param.mode = ORBIS_WEB_BROWSER_DIALOG_MODE_DEFAULT;
               param.url = "https://www.youtube.com/tv";
 
-              // Enable persistent cookies & local HDD cache so watched/buffered video chunks stay saved
               OrbisWebBrowserDialogWebViewParam webParam;
               memset(&webParam, 0, sizeof(webParam));
               webParam.size = sizeof(webParam);
@@ -99,7 +104,6 @@ jobs:
 
               sceWebBrowserDialogOpen(&param);
 
-              // Keep YouTube running until user explicitly exits dialog
               while (true) {
                   OrbisCommonDialogStatus status = sceWebBrowserDialogUpdateStatus();
                   if (status == ORBIS_COMMON_DIALOG_STATUS_FINISHED) {
@@ -149,7 +153,6 @@ jobs:
               img = Image.open(src_img).convert("RGB").resize((512, 512))
               img.save("pkg/sce_sys/icon0.png", "PNG")
           else:
-              # Generate crisp YouTube play icon if no icon0.png was uploaded
               img = Image.new("RGB", (512, 512), (24, 24, 24))
               draw = ImageDraw.Draw(img)
               draw.rounded_rectangle([56, 116, 456, 396], radius=65, fill=(255, 0, 0))
@@ -171,7 +174,7 @@ jobs:
 
       - name: Build Final PS4 PKG
         run: |
-          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core gp4_proj_create --content_id "$CONTENT_ID" --volume_type pkg_ps4_app --c_date 2026-12-05 --sfo_path pkg/sce_sys/param.sfo --out_path app.gp4
+          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core gp4_proj_create --content_id "$CONTENT_ID" --volume_type pkg_ps4_app --c_date "$BUILD_DATE" --sfo_path pkg/sce_sys/param.sfo --out_path app.gp4
           $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core gp4_file_add --gp4_path app.gp4 --file_path pkg/eboot.bin --target_path eboot.bin
           $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core gp4_file_add --gp4_path app.gp4 --file_path pkg/sce_sys/param.sfo --target_path sce_sys/param.sfo
           $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core gp4_file_add --gp4_path app.gp4 --file_path pkg/sce_sys/icon0.png --target_path sce_sys/icon0.png
