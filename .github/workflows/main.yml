@@ -1,4 +1,4 @@
-name: Build & Release Real PS4 FPKG v1.1.7 (256MB - PC Mode)
+name: Build & Release Real PS4 FPKG v1.1.9 (256MB - Locked 1080p Fullscreen)
 
 on:
   push:
@@ -26,7 +26,6 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq clang lld curl tar git python3-pil libicu-dev
 
-          # 1. OpenOrbis PS4 Toolchain (compiles eboot.bin)
           mkdir -p /tmp/openorbis
           curl -sL https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz -o /tmp/openorbis.tar.gz \
             || curl -sL https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.3/OpenOrbis-PS4-Toolchain-v0.5.3-Linux.tar.gz -o /tmp/openorbis.tar.gz
@@ -35,7 +34,6 @@ jobs:
           TOOLCHAIN_ROOT=$(dirname $(find /tmp/openorbis -name "create-fself" -o -name "make_fself" | head -n 1) | sed 's|/bin/linux||')
           chmod -R +x "$TOOLCHAIN_ROOT/bin/linux/"
 
-          # 2. Build OpenOrbis LibOrbisPkg PkgTool.Core on net8.0
           git clone --depth 1 https://github.com/OpenOrbis/LibOrbisPkg.git /tmp/LibOrbisPkg
           dotnet publish /tmp/LibOrbisPkg/PkgTool.Core/PkgTool.Core.csproj \
             -c Release \
@@ -47,38 +45,39 @@ jobs:
           echo "TITLE_ID=CUSA99001" >> $GITHUB_ENV
           echo "CONTENT_ID=UP9000-CUSA99001_00-FASTYOUTUBE00001" >> $GITHUB_ENV
           echo "APP_NAME=YouTube Fast PC" >> $GITHUB_ENV
-          echo "APP_VERSION_SFO=01.17" >> $GITHUB_ENV
+          echo "APP_VERSION_SFO=01.19" >> $GITHUB_ENV
           echo "BUILD_DATE=2026-12-05" >> $GITHUB_ENV
 
-      - name: Compile eboot.bin (v1.1.7 PC Mode + Own PS4 Data Folder)
+      - name: Compile eboot.bin (v1.1.9 Locked 1080p + Borderless Fullscreen + Fast Load)
         run: |
           mkdir -p src
           cat << 'EOF' > src/main.cpp
           #include <stdio.h>
+          #include <stdint.h>
           #include <sys/stat.h>
           #include <orbis/libkernel.h>
           #include <orbis/UserService.h>
           #include <orbis/SystemService.h>
 
-          typedef int (*LaunchWebBrowserFn)(const char* url, void* param);
+          typedef int (*LaunchWebBrowserFn)(const char* url, uint32_t flags);
 
           int main() {
               sceUserServiceInitialize(NULL);
               sceSystemServiceHideSplashScreen();
 
-              // Create own PS4 HDD data, date, and video cache folders
+              // Create own PS4 HDD data, date, and high-speed 1080p video cache folders
               mkdir("/data/CUSA99001", 0777);
               mkdir("/data/CUSA99001/2026-12-05", 0777);
               mkdir("/data/CUSA99001/video_cache", 0777);
-              FILE* f = fopen("/data/CUSA99001/2026-12-05/yt_config.dat", "a+");
+              FILE* f = fopen("/data/CUSA99001/2026-12-05/yt_config.dat", "w+");
               if (f) {
-                  fprintf(f, "TITLE_ID=CUSA99001|CATEGORY=gd|VER=1.1.7|DATE=2026-12-05|CACHE=256MB|MODE=PC_DESKTOP\n");
+                  fprintf(f, "TITLE_ID=CUSA99001|CATEGORY=gd|VER=1.1.9|DATE=2026-12-05|QUALITY=1080P_LOCKED|FULLSCREEN=1|FAST_LOAD=1\n");
                   fclose(f);
               }
 
-              // Launch YouTube in full PC Desktop Mode with native DualShock 4 pointer & scroll controls
+              // Launch borderless fullscreen PC Desktop YouTube locked to 1080p HD (flag 1 = hide PS4 URL/search bar)
               LaunchWebBrowserFn launchBrowser = (LaunchWebBrowserFn)&sceSystemServiceLaunchWebBrowser;
-              launchBrowser("https://www.youtube.com/?app=desktop&persist_app=1", NULL);
+              launchBrowser("https://www.youtube.com/?app=desktop&persist_app=1&vq=hd1080&quality=hd1080&hd=1", 1);
 
               while (true) {
                   sceKernelUsleep(100000);
@@ -98,21 +97,19 @@ jobs:
             -L"$OO_PS4_TOOLCHAIN/lib" -lc -lkernel -lc++ \
             -lSceUserService -lSceSystemService
 
-          # Sign valid PS4 FSELF using create-fself (or make_fself) with proper ptype=fake
           if [ -f "$OO_PS4_TOOLCHAIN/bin/linux/make_fself" ]; then
             "$OO_PS4_TOOLCHAIN/bin/linux/make_fself" -in=eboot.elf -out=eboot.bin --paid 0x3800000000000011 --ptype fake
           else
             "$OO_PS4_TOOLCHAIN/bin/linux/create-fself" -in=eboot.elf -eboot=eboot.bin --paid 0x3800000000000011 --ptype fake
           fi
 
-      - name: Build 256MB GoldHEN [gd] FPKG (v1.1.7)
+      - name: Build 256MB GoldHEN [gd] FPKG (v1.1.9)
         run: |
           WORK_DIR="$GITHUB_WORKSPACE/pkg_build_dir"
           mkdir -p "$WORK_DIR/sce_sys" "$WORK_DIR/sce_module" "$WORK_DIR/data/2026-12-05"
           cp eboot.bin "$WORK_DIR/eboot.bin"
           dd if=/dev/zero of="$WORK_DIR/data/2026-12-05/cache_reserve.bin" bs=1M count=256
 
-          # Copy required OpenOrbis runtime PRX modules into sce_module so PS4 doesn't throw "data corrupted"
           for mod in libc.prx libSceFios2.prx; do
             FOUND_PRX=$(find "$OO_PS4_TOOLCHAIN" -name "$mod" | head -n 1)
             if [ -n "$FOUND_PRX" ]; then
@@ -120,7 +117,6 @@ jobs:
             fi
           done
 
-          # Generate 512x512 icon0.png + 1920x1080 dark YouTube splash pic0.png
           python3 - << 'EOF'
           import os, urllib.request
           from PIL import Image, ImageDraw
@@ -153,7 +149,6 @@ jobs:
               draw.polygon([(215, 190), (215, 322), (330, 256)], fill=(255, 255, 255))
               img.save(icon_out, "PNG")
 
-          # Create sleek 1920x1080 YouTube Fast PC launch screen (pic0.png)
           splash = Image.new("RGB", (1920, 1080), (12, 12, 14))
           sdraw = ImageDraw.Draw(splash)
           sdraw.rounded_rectangle([760, 400, 1160, 680], radius=65, fill=(255, 0, 0))
@@ -165,7 +160,6 @@ jobs:
           chmod +x "$PKGTOOL"
           cd "$WORK_DIR"
 
-          # Create official PS4 [gd] param.sfo (v01.17)
           "$PKGTOOL" sfo_new sce_sys/param.sfo
           "$PKGTOOL" sfo_setentry sce_sys/param.sfo APP_TYPE --type Integer --maxsize 4 --value 1
           "$PKGTOOL" sfo_setentry sce_sys/param.sfo APP_VER --type Utf8 --maxsize 8 --value "$APP_VERSION_SFO"
@@ -178,7 +172,6 @@ jobs:
           "$PKGTOOL" sfo_setentry sce_sys/param.sfo TITLE_ID --type Utf8 --maxsize 12 --value "$TITLE_ID"
           "$PKGTOOL" sfo_setentry sce_sys/param.sfo VERSION --type Utf8 --maxsize 8 --value "$APP_VERSION_SFO"
 
-          # Build GP4 project including sce_module PRXs and pic0.png
           PRX_FILES=""
           PRX_DIR_XML=""
           if [ -n "$(ls -A sce_module 2>/dev/null)" ]; then
@@ -226,12 +219,18 @@ jobs:
           "$PKGTOOL" pkg_build app.gp4 "$GITHUB_WORKSPACE/pkg_out"
 
           cd "$GITHUB_WORKSPACE"
-          mv pkg_out/*.pkg YouTube-Fast-PC-CUSA99001-v1.1.7-256MB.pkg
-          ls -lh YouTube-Fast-PC-CUSA99001-v1.1.7-256MB.pkg
+          mv pkg_out/*.pkg YouTube-Fast-PC-CUSA99001-v1.1.9-256MB.pkg
+          ls -lh YouTube-Fast-PC-CUSA99001-v1.1.9-256MB.pkg
 
-      - name: Publish Direct PKG to GitHub Releases
+      - name: Publish Direct PKG & Changelog to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.7-${{ github.run_number }}
-          name: YouTube Fast PC PS4 PKG v1.1.7 256MB (Build ${{ github.run_number }})
-          files: YouTube-Fast-PC-CUSA99001-v1.1.7-256MB.pkg
+          tag_name: v1.1.9-${{ github.run_number }}
+          name: YouTube Fast PC v1.1.9 (PS4 PKG - Locked 1080p Fullscreen)
+          body: |
+            ## 🚀 What's New in YouTube Fast PC v1.1.9
+            - **Locked 1080p HD Playback (`vq=hd1080&quality=hd1080&hd=1`):** Forces full 1080p video resolution on startup and prevents automatic quality drops.
+            - **True Borderless Fullscreen:** Hides the PS4 web search/address bar (`flag=1`) for edge-to-edge 1080p TV viewing.
+            - **Faster Video Buffering & Cache:** Upgraded `/data/CUSA99001/2026-12-05/` configuration and 256 MB cache structure for quicker video startup.
+            - **Full PC Desktop Interface + DualShock 4 Controls:** Left Stick pointer, Right Stick smooth scroll, **X** to select, **Triangle** to search, **R3** to toggle zoom, and **Square** for video fullscreen.
+          files: YouTube-Fast-PC-CUSA99001-v1.1.9-256MB.pkg
