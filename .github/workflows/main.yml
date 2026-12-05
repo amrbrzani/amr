@@ -50,7 +50,6 @@ jobs:
           #include <orbis/UserService.h>
           #include <orbis/SystemService.h>
 
-          // Dedicated PS4 HDD data, date, and video cache folders for CUSA99001
           #define APP_DATA_DIR "/data/CUSA99001"
           #define APP_DATE_DIR "/data/CUSA99001/2026-12-05"
           #define APP_CACHE_DIR "/data/CUSA99001/video_cache"
@@ -70,22 +69,16 @@ jobs:
           }
 
           int main() {
-              // Initialize PS4 user & system services (keeps DualShock 4 input bound to browser)
               sceUserServiceInitialize(NULL);
               sceSystemServiceHideSplashScreen();
-
-              // Create local HDD folders (/data/CUSA99001 & /data/CUSA99001/2026-12-05)
               initAppData();
 
-              // Launch YouTube in full PC Desktop Mode with native DualShock 4 pointer & scroll controls
               LaunchWebBrowserFn launchBrowser = (LaunchWebBrowserFn)&sceSystemServiceLaunchWebBrowser;
               launchBrowser("https://www.youtube.com/?app=desktop&persist_app=1", NULL);
 
-              // Keep app active cleanly while YouTube runs
               while (true) {
                   sceKernelUsleep(100000);
               }
-
               return 0;
           }
           EOF
@@ -102,7 +95,6 @@ jobs:
             -lSceUserService -lSceSystemService
 
           "$OO_PS4_TOOLCHAIN/bin/linux/create-fself" -in=eboot.elf -eboot=eboot.bin --paid 0x3800000000000011
-          ls -lh eboot.bin
 
       - name: Process YouTube Icon & Build param.sfo
         run: |
@@ -132,37 +124,39 @@ jobs:
               img.save(out_path, "PNG")
           EOF
 
-          cd "$OO_PS4_TOOLCHAIN/bin/linux"
-          ./PkgTool.Core sfo_new "$WORK_DIR/sce_sys/param.sfo"
-          ./PkgTool.Core sfo_setentry "$WORK_DIR/sce_sys/param.sfo" APP_TYPE --type Integer --maxsize 4 --value 1
-          ./PkgTool.Core sfo_setentry "$WORK_DIR/sce_sys/param.sfo" APP_VER --type Utf8 --maxsize 8 --value "01.00"
-          ./PkgTool.Core sfo_setentry "$WORK_DIR/sce_sys/param.sfo" ATTRIBUTE --type Integer --maxsize 4 --value 0
-          ./PkgTool.Core sfo_setentry "$WORK_DIR/sce_sys/param.sfo" CATEGORY --type Utf8 --maxsize 4 --value "gd"
-          ./PkgTool.Core sfo_setentry "$WORK_DIR/sce_sys/param.sfo" CONTENT_ID --type Utf8 --maxsize 48 --value "$CONTENT_ID"
-          ./PkgTool.Core sfo_setentry "$WORK_DIR/sce_sys/param.sfo" DOWNLOAD_DATA_SIZE --type Integer --maxsize 4 --value 0
-          ./PkgTool.Core sfo_setentry "$WORK_DIR/sce_sys/param.sfo" SYSTEM_VER --type Integer --maxsize 4 --value 0
-          ./PkgTool.Core sfo_setentry "$WORK_DIR/sce_sys/param.sfo" TITLE --type Utf8 --maxsize 128 --value "$APP_NAME"
-          ./PkgTool.Core sfo_setentry "$WORK_DIR/sce_sys/param.sfo" TITLE_ID --type Utf8 --maxsize 12 --value "$TITLE_ID"
-          ./PkgTool.Core sfo_setentry "$WORK_DIR/sce_sys/param.sfo" VERSION --type Utf8 --maxsize 8 --value "01.00"
+          PKGTOOL="$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core"
+          "$PKGTOOL" sfo_new "$WORK_DIR/sce_sys/param.sfo"
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" APP_TYPE --type Integer --maxsize 4 --value 1
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" APP_VER --type Utf8 --maxsize 8 --value "01.00"
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" ATTRIBUTE --type Integer --maxsize 4 --value 0
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" CATEGORY --type Utf8 --maxsize 4 --value "gd"
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" CONTENT_ID --type Utf8 --maxsize 48 --value "$CONTENT_ID"
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" DOWNLOAD_DATA_SIZE --type Integer --maxsize 4 --value 0
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" SYSTEM_VER --type Integer --maxsize 4 --value 0
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" TITLE --type Utf8 --maxsize 128 --value "$APP_NAME"
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" TITLE_ID --type Utf8 --maxsize 12 --value "$TITLE_ID"
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" VERSION --type Utf8 --maxsize 8 --value "01.00"
 
       - name: Build Final 256MB PS4 PKG
         run: |
           WORK_DIR="$GITHUB_WORKSPACE/pkg_build_dir"
+          PKGTOOL="$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core"
           mkdir -p "$WORK_DIR/data/2026-12-05"
           dd if=/dev/zero of="$WORK_DIR/data/2026-12-05/cache_reserve.bin" bs=1M count=256
 
-          cd "$OO_PS4_TOOLCHAIN/bin/linux"
-          ./PkgTool.Core gp4_proj_create --content_id "$CONTENT_ID" --volume_type pkg_ps4_app --c_date "$BUILD_DATE" --sfo_path "$WORK_DIR/sce_sys/param.sfo" --out_path "$WORK_DIR/app.gp4"
-          ./PkgTool.Core gp4_file_add --gp4_path "$WORK_DIR/app.gp4" --file_path "$WORK_DIR/eboot.bin" --target_path eboot.bin
-          ./PkgTool.Core gp4_file_add --gp4_path "$WORK_DIR/app.gp4" --file_path "$WORK_DIR/sce_sys/param.sfo" --target_path sce_sys/param.sfo
-          ./PkgTool.Core gp4_file_add --gp4_path "$WORK_DIR/app.gp4" --file_path "$WORK_DIR/sce_sys/icon0.png" --target_path sce_sys/icon0.png
-          ./PkgTool.Core gp4_file_add --gp4_path "$WORK_DIR/app.gp4" --file_path "$WORK_DIR/data/2026-12-05/cache_reserve.bin" --target_path data/2026-12-05/cache_reserve.bin
+          # Run inside WORK_DIR with relative paths so app.gp4 never double-prefixes paths
+          cd "$WORK_DIR"
+          "$PKGTOOL" gp4_proj_create --content_id "$CONTENT_ID" --volume_type pkg_ps4_app --c_date "$BUILD_DATE" --sfo_path sce_sys/param.sfo --out_path app.gp4
+          "$PKGTOOL" gp4_file_add --gp4_path app.gp4 --file_path eboot.bin --target_path eboot.bin
+          "$PKGTOOL" gp4_file_add --gp4_path app.gp4 --file_path sce_sys/param.sfo --target_path sce_sys/param.sfo
+          "$PKGTOOL" gp4_file_add --gp4_path app.gp4 --file_path sce_sys/icon0.png --target_path sce_sys/icon0.png
+          "$PKGTOOL" gp4_file_add --gp4_path app.gp4 --file_path data/2026-12-05/cache_reserve.bin --target_path data/2026-12-05/cache_reserve.bin
 
-          ./PkgTool.Core pkg_build "$WORK_DIR/app.gp4" "$GITHUB_WORKSPACE"
+          # Build PKG into current directory (.) using relative app.gp4
+          "$PKGTOOL" pkg_build app.gp4 .
 
-          cd "$GITHUB_WORKSPACE"
-          mv *.pkg YouTube-Fast-PC-CUSA99001-256MB.pkg
-          ls -lh YouTube-Fast-PC-CUSA99001-256MB.pkg
+          mv *.pkg "$GITHUB_WORKSPACE/YouTube-Fast-PC-CUSA99001-256MB.pkg"
+          ls -lh "$GITHUB_WORKSPACE/YouTube-Fast-PC-CUSA99001-256MB.pkg"
 
       - name: Publish Direct PKG to GitHub Releases
         uses: softprops/action-gh-release@v2
