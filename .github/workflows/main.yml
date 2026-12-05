@@ -137,16 +137,20 @@ jobs:
 
       - name: Build Final PS4 PKG (With 256MB Cache Data Reserve)
         run: |
-          mkdir -p pkg/data
-          dd if=/dev/zero of=pkg/data/cache_reserve.bin bs=1M count=256
+          cd pkg
+          mkdir -p data
+          dd if=/dev/zero of=data/cache_reserve.bin bs=1M count=256
 
-          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" gp4_proj_create --content_id "$CONTENT_ID" --volume_type pkg_ps4_app --c_date "$BUILD_DATE" --sfo_path pkg/sce_sys/param.sfo --out_path app.gp4
-          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" gp4_file_add --gp4_path app.gp4 --file_path pkg/eboot.bin --target_path eboot.bin
-          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" gp4_file_add --gp4_path app.gp4 --file_path pkg/sce_sys/param.sfo --target_path sce_sys/param.sfo
-          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" gp4_file_add --gp4_path app.gp4 --file_path pkg/sce_sys/icon0.png --target_path sce_sys/icon0.png
-          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" gp4_file_add --gp4_path app.gp4 --file_path pkg/data/cache_reserve.bin --target_path data/cache_reserve.bin
-          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" pkg_build app.gp4 .
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" gp4_proj_create --content_id "$CONTENT_ID" --volume_type pkg_ps4_app --c_date "$BUILD_DATE" --sfo_path sce_sys/param.sfo --out_path app.gp4
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" gp4_file_add --gp4_path app.gp4 --file_path eboot.bin --target_path eboot.bin
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" gp4_file_add --gp4_path app.gp4 --file_path sce_sys/param.sfo --target_path sce_sys/param.sfo
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" gp4_file_add --gp4_path app.gp4 --file_path sce_sys/icon0.png --target_path sce_sys/icon0.png
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" gp4_file_add --gp4_path app.gp4 --file_path data/cache_reserve.bin --target_path data/cache_reserve.bin
 
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" pkg_build --gp4_path app.gp4 --out_path .. \
+            || "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" pkg_build app.gp4 ..
+
+          cd ..
           mv *.pkg YouTube-Fast-CUSA99001-256MB.pkg
           ls -lh YouTube-Fast-CUSA99001-256MB.pkg
 
