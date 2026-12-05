@@ -67,7 +67,6 @@ jobs:
               sceSystemServiceHideSplashScreen();
               initAppData();
 
-              // Cast OpenOrbis stub symbol to real PS4 ABI signature (const char* url, void* param)
               LaunchWebBrowserFn launchBrowser = (LaunchWebBrowserFn)&sceSystemServiceLaunchWebBrowser;
               launchBrowser("https://www.youtube.com/tv", NULL);
 
@@ -89,7 +88,7 @@ jobs:
             -L"$OO_PS4_TOOLCHAIN/lib" -lc -lkernel -lc++ \
             -lSceUserService -lSceSystemService
 
-          "$OO_PS4_TOOLCHAIN/bin/linux/create-fself" -in=eboot.elf --out=eboot.bin --paid 0x3800000000000011
+          "$OO_PS4_TOOLCHAIN/bin/linux/create-fself" -in=eboot.elf -out=eboot.bin --paid 0x3800000000000011
 
       - name: Process YouTube Icon & Build param.sfo
         run: |
