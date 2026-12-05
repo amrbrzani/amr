@@ -16,15 +16,20 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Install Dependencies & OpenOrbis PS4 Toolchain
+      - name: Install Dependencies & Precompiled OpenOrbis Toolchain
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq clang lld git python3-pil libicu-dev
+          sudo apt-get install -y -qq clang lld curl tar python3-pil libicu-dev
 
-          git clone --depth 1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git /tmp/openorbis
-          chmod -R +x /tmp/openorbis/bin/linux/
+          mkdir -p /tmp/openorbis
+          curl -sL https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz -o /tmp/openorbis.tar.gz \
+            || curl -sL https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.3/OpenOrbis-PS4-Toolchain-v0.5.3-Linux.tar.gz -o /tmp/openorbis.tar.gz
+          tar -xzf /tmp/openorbis.tar.gz -C /tmp/openorbis
 
-          echo "OO_PS4_TOOLCHAIN=/tmp/openorbis" >> $GITHUB_ENV
+          TOOLCHAIN_ROOT=$(dirname $(find /tmp/openorbis -name "create-fself" | head -n 1) | sed 's|/bin/linux||')
+          chmod -R +x "$TOOLCHAIN_ROOT/bin/linux/"
+
+          echo "OO_PS4_TOOLCHAIN=$TOOLCHAIN_ROOT" >> $GITHUB_ENV
           echo "TITLE_ID=CUSA99001" >> $GITHUB_ENV
           echo "CONTENT_ID=UP9000-CUSA99001_00-FASTYOUTUBE00001" >> $GITHUB_ENV
           echo "APP_NAME=YouTube Fast" >> $GITHUB_ENV
@@ -115,17 +120,19 @@ jobs:
 
       - name: Compile eboot.bin
         run: |
-          clang++ -cc1 -triple x86_64-pc-freebsd12-elf -munwind-tables \
-            -I$OO_PS4_TOOLCHAIN/include -I$OO_PS4_TOOLCHAIN/include/c++/v1 \
-            -emit-obj -o main.o src/main.cpp
+          clang++ --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables \
+            -nostdinc -nostdinc++ \
+            -isystem "$OO_PS4_TOOLCHAIN/include" \
+            -isystem "$OO_PS4_TOOLCHAIN/include/c++/v1" \
+            -c src/main.cpp -o main.o
 
-          ld.lld $OO_PS4_TOOLCHAIN/lib/crt1.o main.o -o eboot.elf \
-            -m elf_x86_64 -pie --script $OO_PS4_TOOLCHAIN/link.x --eh-frame-hdr \
-            -L$OO_PS4_TOOLCHAIN/lib -lc -lkernel -lc++ \
+          ld.lld "$OO_PS4_TOOLCHAIN/lib/crt1.o" main.o -o eboot.elf \
+            -m elf_x86_64 -pie --script "$OO_PS4_TOOLCHAIN/link.x" --eh-frame-hdr \
+            -L"$OO_PS4_TOOLCHAIN/lib" -lc -lkernel -lc++ \
             -lSceUserService -lSceSystemService -lSceWebBrowserDialog \
             -lSceCommonDialog -lSceNet -lSceNetCtl -lSceHttp -lSceSsl
 
-          $OO_PS4_TOOLCHAIN/bin/linux/create-fself -in=eboot.elf --out=eboot.bin --paid 0x3800000000000011
+          "$OO_PS4_TOOLCHAIN/bin/linux/create-fself" -in=eboot.elf --out=eboot.bin --paid 0x3800000000000011
 
       - name: Process YouTube Icon & Build param.sfo
         run: |
@@ -153,25 +160,25 @@ jobs:
               img.save("pkg/sce_sys/icon0.png", "PNG")
           EOF
 
-          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core sfo_new pkg/sce_sys/param.sfo
-          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core sfo_setentry pkg/sce_sys/param.sfo APP_TYPE --type Integer --maxsize 4 --value 1
-          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core sfo_setentry pkg/sce_sys/param.sfo APP_VER --type Utf8 --maxsize 8 --value "01.00"
-          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core sfo_setentry pkg/sce_sys/param.sfo ATTRIBUTE --type Integer --maxsize 4 --value 0
-          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core sfo_setentry pkg/sce_sys/param.sfo CATEGORY --type Utf8 --maxsize 4 --value "gd"
-          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core sfo_setentry pkg/sce_sys/param.sfo CONTENT_ID --type Utf8 --maxsize 48 --value "$CONTENT_ID"
-          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core sfo_setentry pkg/sce_sys/param.sfo DOWNLOAD_DATA_SIZE --type Integer --maxsize 4 --value 0
-          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core sfo_setentry pkg/sce_sys/param.sfo SYSTEM_VER --type Integer --maxsize 4 --value 0
-          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core sfo_setentry pkg/sce_sys/param.sfo TITLE --type Utf8 --maxsize 128 --value "$APP_NAME"
-          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core sfo_setentry pkg/sce_sys/param.sfo TITLE_ID --type Utf8 --maxsize 12 --value "$TITLE_ID"
-          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core sfo_setentry pkg/sce_sys/param.sfo VERSION --type Utf8 --maxsize 8 --value "01.00"
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" sfo_new pkg/sce_sys/param.sfo
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" sfo_setentry pkg/sce_sys/param.sfo APP_TYPE --type Integer --maxsize 4 --value 1
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" sfo_setentry pkg/sce_sys/param.sfo APP_VER --type Utf8 --maxsize 8 --value "01.00"
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" sfo_setentry pkg/sce_sys/param.sfo ATTRIBUTE --type Integer --maxsize 4 --value 0
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" sfo_setentry pkg/sce_sys/param.sfo CATEGORY --type Utf8 --maxsize 4 --value "gd"
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" sfo_setentry pkg/sce_sys/param.sfo CONTENT_ID --type Utf8 --maxsize 48 --value "$CONTENT_ID"
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" sfo_setentry pkg/sce_sys/param.sfo DOWNLOAD_DATA_SIZE --type Integer --maxsize 4 --value 0
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" sfo_setentry pkg/sce_sys/param.sfo SYSTEM_VER --type Integer --maxsize 4 --value 0
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" sfo_setentry pkg/sce_sys/param.sfo TITLE --type Utf8 --maxsize 128 --value "$APP_NAME"
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" sfo_setentry pkg/sce_sys/param.sfo TITLE_ID --type Utf8 --maxsize 12 --value "$TITLE_ID"
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" sfo_setentry pkg/sce_sys/param.sfo VERSION --type Utf8 --maxsize 8 --value "01.00"
 
       - name: Build Final PS4 PKG
         run: |
-          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core gp4_proj_create --content_id "$CONTENT_ID" --volume_type pkg_ps4_app --c_date "$BUILD_DATE" --sfo_path pkg/sce_sys/param.sfo --out_path app.gp4
-          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core gp4_file_add --gp4_path app.gp4 --file_path pkg/eboot.bin --target_path eboot.bin
-          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core gp4_file_add --gp4_path app.gp4 --file_path pkg/sce_sys/param.sfo --target_path sce_sys/param.sfo
-          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core gp4_file_add --gp4_path app.gp4 --file_path pkg/sce_sys/icon0.png --target_path sce_sys/icon0.png
-          $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core pkg_build app.gp4 .
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" gp4_proj_create --content_id "$CONTENT_ID" --volume_type pkg_ps4_app --c_date "$BUILD_DATE" --sfo_path pkg/sce_sys/param.sfo --out_path app.gp4
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" gp4_file_add --gp4_path app.gp4 --file_path pkg/eboot.bin --target_path eboot.bin
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" gp4_file_add --gp4_path app.gp4 --file_path pkg/sce_sys/param.sfo --target_path sce_sys/param.sfo
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" gp4_file_add --gp4_path app.gp4 --file_path pkg/sce_sys/icon0.png --target_path sce_sys/icon0.png
+          "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" pkg_build app.gp4 .
           mv *.pkg YouTube-Fast-CUSA99001.pkg
 
       - name: Publish Direct PKG to GitHub Releases
