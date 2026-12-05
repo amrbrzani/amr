@@ -1,4 +1,4 @@
-name: Build & Release Real PS4 FPKG v1.2.3 (256MB - True Fullscreen 1080p60)
+name: Build & Release Real PS4 FPKG v1.2.4 (256MB - True Fullscreen 1080p60)
 
 on:
   push:
@@ -45,10 +45,10 @@ jobs:
           echo "TITLE_ID=CUSA99001" >> $GITHUB_ENV
           echo "CONTENT_ID=UP9000-CUSA99001_00-FASTYOUTUBE00001" >> $GITHUB_ENV
           echo "APP_NAME=YouTube Fast PC" >> $GITHUB_ENV
-          echo "APP_VERSION_SFO=01.23" >> $GITHUB_ENV
+          echo "APP_VERSION_SFO=01.24" >> $GITHUB_ENV
           echo "BUILD_DATE=2026-12-05" >> $GITHUB_ENV
 
-      - name: Compile eboot.bin (v1.2.3 True Borderless Fullscreen + 1080p60 Fast Mode)
+      - name: Compile eboot.bin (v1.2.4 True Borderless Fullscreen + 1080p60 Fast Mode)
         run: |
           mkdir -p src
           cat << 'EOF' > src/main.cpp
@@ -62,7 +62,6 @@ jobs:
           #include <orbis/Sysmodule.h>
           #include <orbis/CommonDialog.h>
 
-          // Exact PS4 libSceWebBrowserDialog ABI struct (zero header mismatch, hides all browser bars)
           extern "C" {
               typedef struct SceWebBrowserDialogWebViewParam {
                   uint32_t size;
@@ -98,13 +97,13 @@ jobs:
               mkdir("/data/CUSA99001/video_cache", 0777);
               FILE* f = fopen("/data/CUSA99001/2026-12-05/yt_config.dat", "w+");
               if (f) {
-                  fprintf(f, "TITLE_ID=CUSA99001|CATEGORY=gd|VER=1.2.3|DATE=2026-12-05|RES=1080P60|BORDERLESS=1|FAST_INPUT=1\n");
+                  fprintf(f, "TITLE_ID=CUSA99001|CATEGORY=gd|VER=1.2.4|DATE=2026-12-05|RES=1080P60|BORDERLESS=1|FAST_INPUT=1\n");
                   fclose(f);
               }
 
-              // Load native CommonDialog (0x0012) & WebBrowserDialog (0x00AE) modules
-              sceSysmoduleLoadModule(0x0012);
-              sceSysmoduleLoadModule(0x00AE);
+              // Load native CommonDialog (0x0012) & WebBrowserDialog (0x00AE) modules with explicit enum casts
+              sceSysmoduleLoadModule((OrbisSysModule)0x0012);
+              sceSysmoduleLoadModule((OrbisSysModule)0x00AE);
               sceCommonDialogInitialize();
               sceWebBrowserDialogInitialize();
 
@@ -148,7 +147,7 @@ jobs:
             "$OO_PS4_TOOLCHAIN/bin/linux/create-fself" -in=eboot.elf -eboot=eboot.bin --paid 0x3800000000000011 --ptype fake
           fi
 
-      - name: Build 256MB GoldHEN [gd] FPKG (v1.2.3)
+      - name: Build 256MB GoldHEN [gd] FPKG (v1.2.4)
         run: |
           WORK_DIR="$GITHUB_WORKSPACE/pkg_build_dir"
           mkdir -p "$WORK_DIR/sce_sys" "$WORK_DIR/sce_module" "$WORK_DIR/data/2026-12-05"
@@ -264,18 +263,18 @@ jobs:
           "$PKGTOOL" pkg_build app.gp4 "$GITHUB_WORKSPACE/pkg_out"
 
           cd "$GITHUB_WORKSPACE"
-          mv pkg_out/*.pkg YouTube-Fast-PC-CUSA99001-v1.2.3-256MB.pkg
-          ls -lh YouTube-Fast-PC-CUSA99001-v1.2.3-256MB.pkg
+          mv pkg_out/*.pkg YouTube-Fast-PC-CUSA99001-v1.2.4-256MB.pkg
+          ls -lh YouTube-Fast-PC-CUSA99001-v1.2.4-256MB.pkg
 
       - name: Publish Direct PKG & Changelog to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.2.3-${{ github.run_number }}
-          name: YouTube Fast PC v1.2.3 (PS4 PKG - True Borderless 1080p60)
+          tag_name: v1.2.4-${{ github.run_number }}
+          name: YouTube Fast PC v1.2.4 (PS4 PKG - True Borderless 1080p60)
           body: |
-            ## 🚀 What's New in YouTube Fast PC v1.2.3
+            ## 🚀 What's New in YouTube Fast PC v1.2.4
             - **True Borderless Fullscreen (`SceWebBrowserDialog` with `parts = 0`):** Removes the PS4 browser tab bar, top URL search bar, and bottom button legend completely so YouTube fills 100% of your TV screen.
             - **Instant Button & D-Pad Response (60Hz Polling + Fast Engine):** Eliminates slow cursor lag—videos open immediately on press with D-Pad, Left Stick, and **X / Circle** navigation.
             - **1080p60 Full HD Hardware Playback:** Runs at the PS4's maximum 1080p 60fps video output with smooth GPU acceleration and zero frame drops.
             - **Dedicated PS4 Cache & Auto-Resume (`/data/CUSA99001/2026-12-05/`):** Saves login cookies, 1080p quality preferences, and watch history locally on your PS4 HDD.
-          files: YouTube-Fast-PC-CUSA99001-v1.2.3-256MB.pkg
+          files: YouTube-Fast-PC-CUSA99001-v1.2.4-256MB.pkg
