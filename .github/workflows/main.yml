@@ -41,11 +41,13 @@ jobs:
           cat << 'EOF' > src/main.cpp
           #include <stdio.h>
           #include <stdlib.h>
+          #include <string.h>
           #include <sys/stat.h>
           #include <orbis/libkernel.h>
           #include <orbis/UserService.h>
           #include <orbis/SystemService.h>
 
+          // Dedicated PS4 HDD data & video cache directories for CUSA99001
           #define APP_DATA_DIR "/data/CUSA99001"
           #define APP_CACHE_DIR "/data/CUSA99001/video_cache"
           #define APP_DATA_FILE "/data/CUSA99001/yt_data.bin"
@@ -57,45 +59,57 @@ jobs:
               mkdir(APP_CACHE_DIR, 0777);
               FILE* f = fopen(APP_DATA_FILE, "a+");
               if (f) {
-                  fprintf(f, "TITLE_ID=CUSA99001|DATE=2026-12-05|CACHE=256MB\n");
+                  fprintf(f, "TITLE_ID=CUSA99001|DATE=2026-12-05|CACHE=256MB|MODE=YOUTUBE_TV\n");
                   fclose(f);
               }
           }
 
           int main() {
+              // Initialize PS4 user & system services
               sceUserServiceInitialize(NULL);
               sceSystemServiceHideSplashScreen();
+
+              // Initialize local HDD data folder (/data/CUSA99001)
               initAppData();
 
+              // Launch YouTube TV directly (hardware-accelerated video, zero Google screen)
               LaunchWebBrowserFn launchBrowser = (LaunchWebBrowserFn)&sceSystemServiceLaunchWebBrowser;
               launchBrowser("https://www.youtube.com/tv", NULL);
 
+              // Keep main process alive smoothly while YouTube runs
               while (true) {
                   sceKernelUsleep(100000);
               }
+
               return 0;
           }
           EOF
 
+          # Compile C++ object file for PS4 FreeBSD12 x86_64 target
           clang++ --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables \
             -nostdinc -nostdinc++ \
             -isystem "$OO_PS4_TOOLCHAIN/include" \
             -isystem "$OO_PS4_TOOLCHAIN/include/c++/v1" \
             -c src/main.cpp -o main.o
 
+          # Link ELF executable against OpenOrbis PS4 libraries
           ld.lld "$OO_PS4_TOOLCHAIN/lib/crt1.o" main.o -o eboot.elf \
             -m elf_x86_64 -pie --script "$OO_PS4_TOOLCHAIN/link.x" --eh-frame-hdr \
             -L"$OO_PS4_TOOLCHAIN/lib" -lc -lkernel -lc++ \
             -lSceUserService -lSceSystemService
 
-          "$OO_PS4_TOOLCHAIN/bin/linux/create-fself" -in eboot.elf -out eboot.bin --paid 0x3800000000000011 \
-            || "$OO_PS4_TOOLCHAIN/bin/linux/create-fself" --in eboot.elf --out eboot.bin --paid 0x3800000000000011
+          # Convert eboot.elf to signed PS4 FSELF eboot.bin (-eboot= is the exact create-fself flag)
+          "$OO_PS4_TOOLCHAIN/bin/linux/create-fself" -in=eboot.elf -eboot=eboot.bin --paid 0x3800000000000011
+
+          # Verify eboot.bin was generated
+          ls -lh eboot.bin
 
       - name: Process YouTube Icon & Build param.sfo
         run: |
           mkdir -p pkg/sce_sys
           cp eboot.bin pkg/eboot.bin
 
+          # Format uploaded icon0.png/jpg to 512x512 PS4 PNG, or generate YouTube icon if none uploaded
           python3 - << 'EOF'
           import os
           from PIL import Image, ImageDraw
@@ -109,14 +123,17 @@ jobs:
           if src_img:
               img = Image.open(src_img).convert("RGB").resize((512, 512))
               img.save("pkg/sce_sys/icon0.png", "PNG")
+              print(f"Using custom YouTube icon from {src_img}")
           else:
               img = Image.new("RGB", (512, 512), (24, 24, 24))
               draw = ImageDraw.Draw(img)
               draw.rounded_rectangle([56, 116, 456, 396], radius=65, fill=(255, 0, 0))
               draw.polygon([(215, 190), (215, 322), (330, 256)], fill=(255, 255, 255))
               img.save("pkg/sce_sys/icon0.png", "PNG")
+              print("Generated default 512x512 YouTube icon0.png")
           EOF
 
+          # Generate PS4 param.sfo with custom Title ID CUSA99001
           "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" sfo_new pkg/sce_sys/param.sfo
           "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" sfo_setentry pkg/sce_sys/param.sfo APP_TYPE --type Integer --maxsize 4 --value 1
           "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" sfo_setentry pkg/sce_sys/param.sfo APP_VER --type Utf8 --maxsize 8 --value "01.00"
@@ -140,7 +157,9 @@ jobs:
           "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" gp4_file_add --gp4_path app.gp4 --file_path pkg/sce_sys/icon0.png --target_path sce_sys/icon0.png
           "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" gp4_file_add --gp4_path app.gp4 --file_path pkg/data/cache_reserve.bin --target_path data/cache_reserve.bin
           "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" pkg_build app.gp4 .
+
           mv *.pkg YouTube-Fast-CUSA99001-256MB.pkg
+          ls -lh YouTube-Fast-CUSA99001-256MB.pkg
 
       - name: Publish Direct PKG to GitHub Releases
         uses: softprops/action-gh-release@v2
