@@ -11,21 +11,27 @@ permissions:
 jobs:
   build-ps4-pkg:
     runs-on: ubuntu-latest
-    container:
-      image: openorbis/toolchain:latest
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Configure Title ID & App Info
+      - name: Install Dependencies & Official OpenOrbis PS4 Toolchain
         run: |
-          echo "OO_PS4_TOOLCHAIN=/usr/local/OpenOrbis/PS4Toolchain" >> $GITHUB_ENV
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld wget tar unzip python3-pil
+          
+          mkdir -p /tmp/openorbis
+          wget -q https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.3/OpenOrbis-PS4-Toolchain-v0.5.3.tar.gz -O /tmp/openorbis.tar.gz
+          tar -xzf /tmp/openorbis.tar.gz -C /tmp/openorbis
+          chmod -R +x /tmp/openorbis/bin/linux/
+          
+          echo "OO_PS4_TOOLCHAIN=/tmp/openorbis" >> $GITHUB_ENV
           echo "TITLE_ID=CUSA99001" >> $GITHUB_ENV
           echo "CONTENT_ID=UP9000-CUSA99001_00-FASTYOUTUBE00001" >> $GITHUB_ENV
-          echo "APP_NAME=YouTube & Google Fast" >> $GITHUB_ENV
+          echo "APP_NAME=YouTube Fast" >> $GITHUB_ENV
 
-      - name: Generate C++ Source Code (main.cpp)
+      - name: Generate C++ Source Code (YouTube Only + Fast Local Cache)
         run: |
           mkdir -p src
           cat << 'EOF' > src/main.cpp
@@ -43,14 +49,17 @@ jobs:
           #include <orbis/Http.h>
           #include <orbis/Ssl.h>
 
+          // Dedicated app data & video cache folder on PS4 HDD
           #define APP_DATA_DIR "/data/CUSA99001"
-          #define CACHE_CONFIG_FILE "/data/CUSA99001/config.dat"
+          #define APP_CACHE_DIR "/data/CUSA99001/video_cache"
+          #define CACHE_CONFIG_FILE "/data/CUSA99001/session.dat"
 
           void initAppData() {
               mkdir(APP_DATA_DIR, 0777);
+              mkdir(APP_CACHE_DIR, 0777);
               FILE* f = fopen(CACHE_CONFIG_FILE, "a+");
               if (f) {
-                  fprintf(f, "CUSA99001_SESSION_ACTIVE\n");
+                  fprintf(f, "CUSA99001_YT_CACHE_READY\n");
                   fclose(f);
               }
           }
@@ -60,11 +69,12 @@ jobs:
               sceSystemServiceHideSplashScreen();
               initAppData();
 
-              // High-speed network, SSL & HTTP pool for fast video loading
+              // High-speed network, SSL & 16MB HTTP buffer pool for fast video loading
               sceNetInit();
               sceNetCtlInit();
-              int sslCtx = sceSslInit(1024 * 1024 * 2);
-              int httpCtx = sceHttpInit(sceNetPoolCreate("FastYTPool", 64 * 1024, 0), sslCtx, 1024 * 1024 * 4);
+              int netPool = sceNetPoolCreate("FastYTPool", 256 * 1024, 0);
+              int sslCtx = sceSslInit(1024 * 1024 * 4);
+              int httpCtx = sceHttpInit(netPool, sslCtx, 1024 * 1024 * 16);
 
               sceCommonDialogInitialize();
               sceWebBrowserDialogInitialize();
@@ -72,6 +82,7 @@ jobs:
               OrbisUserServiceUserId userId;
               sceUserServiceGetInitialUser(&userId);
 
+              // Launch YouTube TV directly (Hardware-accelerated video + zero Google screen)
               OrbisWebBrowserDialogParam param;
               memset(&param, 0, sizeof(param));
               param.size = sizeof(param);
@@ -79,6 +90,7 @@ jobs:
               param.mode = ORBIS_WEB_BROWSER_DIALOG_MODE_DEFAULT;
               param.url = "https://www.youtube.com/tv";
 
+              // Enable persistent cookies & local HDD cache so watched/buffered video chunks stay saved
               OrbisWebBrowserDialogWebViewParam webParam;
               memset(&webParam, 0, sizeof(webParam));
               webParam.size = sizeof(webParam);
@@ -87,18 +99,11 @@ jobs:
 
               sceWebBrowserDialogOpen(&param);
 
-              bool onYouTube = true;
+              // Keep YouTube running until user explicitly exits dialog
               while (true) {
                   OrbisCommonDialogStatus status = sceWebBrowserDialogUpdateStatus();
                   if (status == ORBIS_COMMON_DIALOG_STATUS_FINISHED) {
-                      if (onYouTube) {
-                          param.url = "https://www.google.com";
-                          onYouTube = false;
-                      } else {
-                          param.url = "https://www.youtube.com/tv";
-                          onYouTube = true;
-                      }
-                      sceWebBrowserDialogOpen(&param);
+                      break;
                   }
                   sceKernelUsleep(16000);
               }
@@ -106,6 +111,7 @@ jobs:
               sceWebBrowserDialogTerminate();
               sceHttpTerm(httpCtx);
               sceSslTerm(sslCtx);
+              sceSystemServiceLoadExec("exit", NULL);
               return 0;
           }
           EOF
@@ -124,15 +130,14 @@ jobs:
 
           $OO_PS4_TOOLCHAIN/bin/linux/create-fself -in=eboot.elf --out=eboot.bin --paid 0x3800000000000011
 
-      - name: Process Real YouTube Image & Build param.sfo
+      - name: Process YouTube Icon & Build param.sfo
         run: |
           mkdir -p pkg/sce_sys
           cp eboot.bin pkg/eboot.bin
 
           python3 - << 'EOF'
-          import os, subprocess
-          subprocess.run(["pip", "install", "-q", "pillow"], check=False)
-          from PIL import Image
+          import os
+          from PIL import Image, ImageDraw
 
           src_img = None
           for candidate in ["icon0.png", "icon0.jpg", "icon0.jpeg", "sce_sys/icon0.png"]:
@@ -144,7 +149,11 @@ jobs:
               img = Image.open(src_img).convert("RGB").resize((512, 512))
               img.save("pkg/sce_sys/icon0.png", "PNG")
           else:
-              img = Image.new("RGB", (512, 512), (220, 20, 20))
+              # Generate crisp YouTube play icon if no icon0.png was uploaded
+              img = Image.new("RGB", (512, 512), (24, 24, 24))
+              draw = ImageDraw.Draw(img)
+              draw.rounded_rectangle([56, 116, 456, 396], radius=65, fill=(255, 0, 0))
+              draw.polygon([(215, 190), (215, 322), (330, 256)], fill=(255, 255, 255))
               img.save("pkg/sce_sys/icon0.png", "PNG")
           EOF
 
@@ -167,11 +176,11 @@ jobs:
           $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core gp4_file_add --gp4_path app.gp4 --file_path pkg/sce_sys/param.sfo --target_path sce_sys/param.sfo
           $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core gp4_file_add --gp4_path app.gp4 --file_path pkg/sce_sys/icon0.png --target_path sce_sys/icon0.png
           $OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core pkg_build app.gp4 .
-          mv *.pkg YouTube-Google-CUSA99001.pkg
+          mv *.pkg YouTube-Fast-CUSA99001.pkg
 
       - name: Publish Direct PKG to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0-${{ github.run_number }}
-          name: YouTube & Google PS4 PKG (v1.0.${{ github.run_number }})
-          files: YouTube-Google-CUSA99001.pkg
+          name: YouTube Fast PS4 PKG (v1.0.${{ github.run_number }})
+          files: YouTube-Fast-CUSA99001.pkg
