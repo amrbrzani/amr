@@ -8,6 +8,9 @@ on:
 permissions:
   contents: write
 
+env:
+  DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+
 jobs:
   build-ps4-pkg:
     runs-on: ubuntu-latest
@@ -47,7 +50,6 @@ jobs:
           #include <orbis/UserService.h>
           #include <orbis/SystemService.h>
 
-          // Dedicated PS4 HDD data & video cache directories for CUSA99001
           #define APP_DATA_DIR "/data/CUSA99001"
           #define APP_CACHE_DIR "/data/CUSA99001/video_cache"
           #define APP_DATA_FILE "/data/CUSA99001/yt_data.bin"
@@ -65,43 +67,32 @@ jobs:
           }
 
           int main() {
-              // Initialize PS4 user & system services
               sceUserServiceInitialize(NULL);
               sceSystemServiceHideSplashScreen();
-
-              // Initialize local HDD data folder (/data/CUSA99001)
               initAppData();
 
-              // Launch YouTube TV directly (hardware-accelerated video, zero Google screen)
               LaunchWebBrowserFn launchBrowser = (LaunchWebBrowserFn)&sceSystemServiceLaunchWebBrowser;
               launchBrowser("https://www.youtube.com/tv", NULL);
 
-              // Keep main process alive smoothly while YouTube runs
               while (true) {
                   sceKernelUsleep(100000);
               }
-
               return 0;
           }
           EOF
 
-          # Compile C++ object file for PS4 FreeBSD12 x86_64 target
           clang++ --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables \
             -nostdinc -nostdinc++ \
             -isystem "$OO_PS4_TOOLCHAIN/include" \
             -isystem "$OO_PS4_TOOLCHAIN/include/c++/v1" \
             -c src/main.cpp -o main.o
 
-          # Link ELF executable against OpenOrbis PS4 libraries
           ld.lld "$OO_PS4_TOOLCHAIN/lib/crt1.o" main.o -o eboot.elf \
             -m elf_x86_64 -pie --script "$OO_PS4_TOOLCHAIN/link.x" --eh-frame-hdr \
             -L"$OO_PS4_TOOLCHAIN/lib" -lc -lkernel -lc++ \
             -lSceUserService -lSceSystemService
 
-          # Convert eboot.elf to signed PS4 FSELF eboot.bin (-eboot= is the exact create-fself flag)
           "$OO_PS4_TOOLCHAIN/bin/linux/create-fself" -in=eboot.elf -eboot=eboot.bin --paid 0x3800000000000011
-
-          # Verify eboot.bin was generated
           ls -lh eboot.bin
 
       - name: Process YouTube Icon & Build param.sfo
@@ -109,7 +100,6 @@ jobs:
           mkdir -p pkg/sce_sys
           cp eboot.bin pkg/eboot.bin
 
-          # Format uploaded icon0.png/jpg to 512x512 PS4 PNG, or generate YouTube icon if none uploaded
           python3 - << 'EOF'
           import os
           from PIL import Image, ImageDraw
@@ -133,7 +123,6 @@ jobs:
               print("Generated default 512x512 YouTube icon0.png")
           EOF
 
-          # Generate PS4 param.sfo with custom Title ID CUSA99001
           "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" sfo_new pkg/sce_sys/param.sfo
           "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" sfo_setentry pkg/sce_sys/param.sfo APP_TYPE --type Integer --maxsize 4 --value 1
           "$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core" sfo_setentry pkg/sce_sys/param.sfo APP_VER --type Utf8 --maxsize 8 --value "01.00"
