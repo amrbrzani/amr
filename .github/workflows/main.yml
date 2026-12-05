@@ -48,7 +48,6 @@ jobs:
           echo "CONTENT_ID=UP9000-CUSA99001_00-FASTYOUTUBE00001" >> $GITHUB_ENV
           echo "APP_NAME=YouTube Fast PC" >> $GITHUB_ENV
           echo "APP_VERSION_SFO=01.17" >> $GITHUB_ENV
-          echo "RELEASE_VER=v1.1.7" >> $GITHUB_ENV
           echo "BUILD_DATE=2026-12-05" >> $GITHUB_ENV
 
       - name: Compile eboot.bin (v1.1.7 PC Mode + Own PS4 Data Folder)
@@ -157,14 +156,39 @@ jobs:
           "$PKGTOOL" sfo_setentry sce_sys/param.sfo TITLE_ID --type Utf8 --maxsize 12 --value "$TITLE_ID"
           "$PKGTOOL" sfo_setentry sce_sys/param.sfo VERSION --type Utf8 --maxsize 8 --value "$APP_VERSION_SFO"
 
-          # Create GP4 project and build genuine encrypted 256MB Fake PKG for GoldHEN
-          "$PKGTOOL" gp4_proj_create --content_id "$CONTENT_ID" --volume_type pkg_ps4_app --c_date "$BUILD_DATE" --sfo_path sce_sys/param.sfo --out_path app.gp4
-          "$PKGTOOL" gp4_file_add --gp4_path app.gp4 --file_path eboot.bin --target_path eboot.bin
-          "$PKGTOOL" gp4_file_add --gp4_path app.gp4 --file_path sce_sys/param.sfo --target_path sce_sys/param.sfo
-          "$PKGTOOL" gp4_file_add --gp4_path app.gp4 --file_path sce_sys/icon0.png --target_path sce_sys/icon0.png
-          "$PKGTOOL" gp4_file_add --gp4_path app.gp4 --file_path data/2026-12-05/cache_reserve.bin --target_path data/2026-12-05/cache_reserve.bin
+          # Write a complete, valid GP4 XML project with explicit <dir> hierarchy so PkgTool never crashes
+          cat << EOF > app.gp4
+          <?xml version="1.0" encoding="utf-8" standalone="yes"?>
+          <psproject fmt="gp4" version="1000">
+            <volume>
+              <volume_type>pkg_ps4_app</volume_type>
+              <volume_id>PS4VOLUME</volume_id>
+              <volume_ts>2026-12-05 00:00:00</volume_ts>
+              <package content_id="$CONTENT_ID" passcode="00000000000000000000000000000000" storage_type="digital50" app_type="full"/>
+              <chunk_info chunk_count="1" scenario_count="1">
+                <chunks>
+                  <chunk id="0" layer_no="0" label="Chunk #0"/>
+                </chunks>
+                <scenarios default_id="0">
+                  <scenario id="0" type="sp" initial_chunk_count="1" label="Scenario #0">0</scenario>
+                </scenarios>
+              </chunk_info>
+            </volume>
+            <files img_no="0">
+              <file targ_path="eboot.bin" orig_path="eboot.bin"/>
+              <file targ_path="sce_sys/param.sfo" orig_path="sce_sys/param.sfo"/>
+              <file targ_path="sce_sys/icon0.png" orig_path="sce_sys/icon0.png"/>
+              <file targ_path="data/2026-12-05/cache_reserve.bin" orig_path="data/2026-12-05/cache_reserve.bin"/>
+            </files>
+            <rootdir>
+              <dir targ_name="sce_sys"/>
+              <dir targ_name="data">
+                <dir targ_name="2026-12-05"/>
+              </dir>
+            </rootdir>
+          </psproject>
+          EOF
 
-          # Build PKG into clean output directory with full ICU globalization enabled
           mkdir -p "$GITHUB_WORKSPACE/pkg_out"
           "$PKGTOOL" pkg_build app.gp4 "$GITHUB_WORKSPACE/pkg_out"
 
