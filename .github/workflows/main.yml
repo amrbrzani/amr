@@ -41,13 +41,10 @@ jobs:
           cat << 'EOF' > src/main.cpp
           #include <stdio.h>
           #include <stdlib.h>
-          #include <string.h>
           #include <sys/stat.h>
           #include <orbis/libkernel.h>
           #include <orbis/UserService.h>
           #include <orbis/SystemService.h>
-          #include <orbis/CommonDialog.h>
-          #include <orbis/WebBrowserDialog.h>
 
           #define APP_DATA_DIR "/data/CUSA99001"
           #define APP_CACHE_DIR "/data/CUSA99001/video_cache"
@@ -68,24 +65,10 @@ jobs:
               sceSystemServiceHideSplashScreen();
               initAppData();
 
-              sceCommonDialogInitialize();
-              sceWebBrowserDialogInitialize();
+              // Launch YouTube TV directly via PS4 SystemService (zero struct/enum dependencies)
+              sceSystemServiceLaunchWebBrowser("https://www.youtube.com/tv", NULL);
 
-              OrbisUserServiceUserId userId;
-              sceUserServiceGetInitialUser(&userId);
-
-              OrbisWebBrowserDialogParam param;
-              memset(&param, 0, sizeof(param));
-              param.size = sizeof(param);
-              param.userId = userId;
-              param.mode = ORBIS_WEB_BROWSER_DIALOG_MODE_DEFAULT;
-              param.url = "https://www.youtube.com/tv";
-
-              sceWebBrowserDialogOpen(&param);
-
-              // Keep process alive while WebBrowserDialog runs natively
               while (true) {
-                  sceWebBrowserDialogUpdateStatus();
                   sceKernelUsleep(100000);
               }
 
@@ -102,7 +85,7 @@ jobs:
           ld.lld "$OO_PS4_TOOLCHAIN/lib/crt1.o" main.o -o eboot.elf \
             -m elf_x86_64 -pie --script "$OO_PS4_TOOLCHAIN/link.x" --eh-frame-hdr \
             -L"$OO_PS4_TOOLCHAIN/lib" -lc -lkernel -lc++ \
-            -lSceUserService -lSceSystemService -lSceWebBrowserDialog -lSceCommonDialog
+            -lSceUserService -lSceSystemService
 
           "$OO_PS4_TOOLCHAIN/bin/linux/create-fself" -in=eboot.elf --out=eboot.bin --paid 0x3800000000000011
 
