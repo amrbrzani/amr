@@ -48,10 +48,6 @@ jobs:
           #include <orbis/SystemService.h>
           #include <orbis/CommonDialog.h>
           #include <orbis/WebBrowserDialog.h>
-          #include <orbis/Net.h>
-          #include <orbis/NetCtl.h>
-          #include <orbis/Http.h>
-          #include <orbis/Ssl.h>
 
           // Dedicated PS4 HDD data & cache folders for CUSA99001
           #define APP_DATA_DIR "/data/CUSA99001"
@@ -72,13 +68,6 @@ jobs:
               sceUserServiceInitialize(NULL);
               sceSystemServiceHideSplashScreen();
               initAppData();
-
-              // High-speed network, SSL & 16MB HTTP buffer pool for fast video loading
-              sceNetInit();
-              sceNetCtlInit();
-              int netPool = sceNetPoolCreate("FastYTPool", 256 * 1024, 0);
-              int sslCtx = sceSslInit(1024 * 1024 * 4);
-              int httpCtx = sceHttpInit(netPool, sslCtx, 1024 * 1024 * 16);
 
               sceCommonDialogInitialize();
               sceWebBrowserDialogInitialize();
@@ -103,7 +92,8 @@ jobs:
               sceWebBrowserDialogOpen(&param);
 
               while (true) {
-                  OrbisCommonDialogStatus status = sceWebBrowserDialogUpdateStatus();
+                  sceWebBrowserDialogUpdateStatus();
+                  OrbisCommonDialogStatus status = sceWebBrowserDialogGetStatus();
                   if (status == ORBIS_COMMON_DIALOG_STATUS_FINISHED) {
                       break;
                   }
@@ -111,8 +101,6 @@ jobs:
               }
 
               sceWebBrowserDialogTerminate();
-              sceHttpTerm(httpCtx);
-              sceSslTerm(sslCtx);
               sceSystemServiceLoadExec("exit", NULL);
               return 0;
           }
@@ -129,8 +117,7 @@ jobs:
           ld.lld "$OO_PS4_TOOLCHAIN/lib/crt1.o" main.o -o eboot.elf \
             -m elf_x86_64 -pie --script "$OO_PS4_TOOLCHAIN/link.x" --eh-frame-hdr \
             -L"$OO_PS4_TOOLCHAIN/lib" -lc -lkernel -lc++ \
-            -lSceUserService -lSceSystemService -lSceWebBrowserDialog \
-            -lSceCommonDialog -lSceNet -lSceNetCtl -lSceHttp -lSceSsl
+            -lSceUserService -lSceSystemService -lSceWebBrowserDialog -lSceCommonDialog
 
           "$OO_PS4_TOOLCHAIN/bin/linux/create-fself" -in=eboot.elf --out=eboot.bin --paid 0x3800000000000011
 
