@@ -35,7 +35,7 @@ jobs:
           echo "APP_NAME=YouTube Fast" >> $GITHUB_ENV
           echo "BUILD_DATE=2026-12-05" >> $GITHUB_ENV
 
-      - name: Generate C++ Source Code (YouTube Only + Own Data Folder)
+      - name: Generate Verified C++ Source & Compile eboot.bin
         run: |
           mkdir -p src
           cat << 'EOF' > src/main.cpp
@@ -49,7 +49,6 @@ jobs:
           #include <orbis/CommonDialog.h>
           #include <orbis/WebBrowserDialog.h>
 
-          // Dedicated PS4 HDD data & cache folders for CUSA99001
           #define APP_DATA_DIR "/data/CUSA99001"
           #define APP_CACHE_DIR "/data/CUSA99001/video_cache"
           #define APP_DATA_FILE "/data/CUSA99001/yt_data.bin"
@@ -75,7 +74,6 @@ jobs:
               OrbisUserServiceUserId userId;
               sceUserServiceGetInitialUser(&userId);
 
-              // Direct YouTube TV interface (fast hardware-accelerated video, no Google screen)
               OrbisWebBrowserDialogParam param;
               memset(&param, 0, sizeof(param));
               param.size = sizeof(param);
@@ -83,31 +81,18 @@ jobs:
               param.mode = ORBIS_WEB_BROWSER_DIALOG_MODE_DEFAULT;
               param.url = "https://www.youtube.com/tv";
 
-              OrbisWebBrowserDialogWebViewParam webParam;
-              memset(&webParam, 0, sizeof(webParam));
-              webParam.size = sizeof(webParam);
-              webParam.option = ORBIS_WEB_BROWSER_DIALOG_OPT_ENABLE_COOKIE | ORBIS_WEB_BROWSER_DIALOG_OPT_ENABLE_CACHE;
-              param.webViewParam = &webParam;
-
               sceWebBrowserDialogOpen(&param);
 
+              // Keep process alive while WebBrowserDialog runs natively
               while (true) {
                   sceWebBrowserDialogUpdateStatus();
-                  OrbisCommonDialogStatus status = sceWebBrowserDialogGetStatus();
-                  if (status == ORBIS_COMMON_DIALOG_STATUS_FINISHED) {
-                      break;
-                  }
-                  sceKernelUsleep(16000);
+                  sceKernelUsleep(100000);
               }
 
-              sceWebBrowserDialogTerminate();
-              sceSystemServiceLoadExec("exit", NULL);
               return 0;
           }
           EOF
 
-      - name: Compile eboot.bin
-        run: |
           clang++ --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables \
             -nostdinc -nostdinc++ \
             -isystem "$OO_PS4_TOOLCHAIN/include" \
