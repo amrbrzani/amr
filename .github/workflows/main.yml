@@ -20,16 +20,12 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Setup .NET 8 SDK
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: "8.0.x"
-
-      - name: Install OpenOrbis Toolchain & Build Real PkgTool
+      - name: Install OpenOrbis Toolchain & Official Linux PkgTool.Core
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq clang lld curl tar git python3-pil
+          sudo apt-get install -y -qq clang lld curl unzip tar python3-pil
 
+          # 1. OpenOrbis PS4 Toolchain (for compiling eboot.bin)
           mkdir -p /tmp/openorbis
           curl -sL https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz -o /tmp/openorbis.tar.gz \
             || curl -sL https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.3/OpenOrbis-PS4-Toolchain-v0.5.3-Linux.tar.gz -o /tmp/openorbis.tar.gz
@@ -38,10 +34,11 @@ jobs:
           TOOLCHAIN_ROOT=$(dirname $(find /tmp/openorbis -name "create-fself" | head -n 1) | sed 's|/bin/linux||')
           chmod -R +x "$TOOLCHAIN_ROOT/bin/linux/"
 
-          # Build official LibOrbisPkg PkgTool targeting net8.0 for real GoldHEN FPKG signing
-          git clone --depth 1 https://github.com/maxton/LibOrbisPkg.git /tmp/LibOrbisPkg
-          dotnet publish /tmp/LibOrbisPkg/PkgTool.Core/PkgTool.Core.csproj -c Release -f net8.0 -o /tmp/pkgtool_bin \
-            || dotnet publish /tmp/LibOrbisPkg/PkgTool/PkgTool.csproj -c Release -f net8.0 -o /tmp/pkgtool_bin
+          # 2. Precompiled Linux LibOrbisPkg PkgTool.Core v0.2.231 (real GoldHEN FPKG builder)
+          mkdir -p /tmp/liborbis
+          curl -fSL "https://github.com/maxton/LibOrbisPkg/releases/download/v0.2/PkgTool.Core-linux-x64-0.2.231.zip" -o /tmp/pkgtool.zip
+          unzip -qo /tmp/pkgtool.zip -d /tmp/liborbis
+          chmod +x /tmp/liborbis/PkgTool.Core
 
           echo "OO_PS4_TOOLCHAIN=$TOOLCHAIN_ROOT" >> $GITHUB_ENV
           echo "TITLE_ID=CUSA99001" >> $GITHUB_ENV
@@ -99,30 +96,45 @@ jobs:
 
           "$OO_PS4_TOOLCHAIN/bin/linux/create-fself" -in=eboot.elf -eboot=eboot.bin --paid 0x3800000000000011
 
-      - name: Build Real Size GoldHEN [gd] FPKG
+      - name: Build Real Size GoldHEN [gd] FPKG with Official YouTube Icon
         run: |
           WORK_DIR="$GITHUB_WORKSPACE/pkg_build_dir"
           mkdir -p "$WORK_DIR/sce_sys"
           cp eboot.bin "$WORK_DIR/eboot.bin"
 
-          # Generate 512x512 YouTube icon0.png
+          # Fetch real YouTube icon (or generate clean 512x512 YouTube emblem if offline)
           python3 - << 'EOF'
-          import os
+          import os, urllib.request
           from PIL import Image, ImageDraw
+
           icon_out = os.path.join(os.environ["GITHUB_WORKSPACE"], "pkg_build_dir/sce_sys/icon0.png")
           src_img = next((c for c in ["icon0.png", "icon0.jpg", "icon0.jpeg", "sce_sys/icon0.png"] if os.path.exists(c)), None)
+
+          if not src_img:
+              try:
+                  urllib.request.urlretrieve("https://www.youtube.com/s/desktop/f506bd45/img/favicon_144x144.png", "/tmp/yt_logo.png")
+                  src_img = "/tmp/yt_logo.png"
+              except Exception:
+                  src_img = None
+
           if src_img:
-              Image.open(src_img).convert("RGB").resize((512, 512)).save(icon_out, "PNG")
+              bg = Image.new("RGB", (512, 512), (18, 18, 18))
+              logo = Image.open(src_img).convert("RGBA")
+              if logo.size == (512, 512):
+                  bg.paste(logo.convert("RGB"), (0, 0))
+              else:
+                  logo = logo.resize((320, 320), Image.Resampling.LANCZOS)
+                  bg.paste(logo, (96, 96), logo)
+              bg.save(icon_out, "PNG")
           else:
-              img = Image.new("RGB", (512, 512), (24, 24, 24))
+              img = Image.new("RGB", (512, 512), (18, 18, 18))
               draw = ImageDraw.Draw(img)
               draw.rounded_rectangle([56, 116, 456, 396], radius=65, fill=(255, 0, 0))
               draw.polygon([(215, 190), (215, 322), (330, 256)], fill=(255, 255, 255))
               img.save(icon_out, "PNG")
           EOF
 
-          PKGTOOL=$(find /tmp/pkgtool_bin -maxdepth 1 -type f \( -name "PkgTool.Core" -o -name "PkgTool" \) | head -n 1)
-          chmod +x "$PKGTOOL"
+          PKGTOOL="/tmp/liborbis/PkgTool.Core"
           cd "$WORK_DIR"
 
           # Create official PS4 [gd] param.sfo
@@ -138,7 +150,7 @@ jobs:
           "$PKGTOOL" sfo_setentry sce_sys/param.sfo TITLE_ID --type Utf8 --maxsize 12 --value "$TITLE_ID"
           "$PKGTOOL" sfo_setentry sce_sys/param.sfo VERSION --type Utf8 --maxsize 8 --value "01.00"
 
-          # Create GP4 project and build genuine encrypted Fake PKG with real file size
+          # Create GP4 project and build genuine encrypted Fake PKG (real file size, zero fake padding)
           "$PKGTOOL" gp4_proj_create --content_id "$CONTENT_ID" --volume_type pkg_ps4_app --c_date "$BUILD_DATE" --sfo_path sce_sys/param.sfo --out_path app.gp4
           "$PKGTOOL" gp4_file_add --gp4_path app.gp4 --file_path eboot.bin --target_path eboot.bin
           "$PKGTOOL" gp4_file_add --gp4_path app.gp4 --file_path sce_sys/param.sfo --target_path sce_sys/param.sfo
