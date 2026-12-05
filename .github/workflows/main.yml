@@ -29,7 +29,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang-18 lld-18 llvm-18 build-essential wget git
+          sudo apt-get install -y clang-18 lld-18 llvm-18 build-essential wget git python3-pil
           mkdir -p "$HOME/bin"
           ln -sf /usr/bin/clang-18 "$HOME/bin/clang"
           ln -sf /usr/bin/clang++-18 "$HOME/bin/clang++"
@@ -81,40 +81,53 @@ jobs:
 
           cd staging
 
-          python3 - << 'EOF'
-          import zlib, struct
-          w, h = 512, 512
-          rows = []
-          clouds = [(195, 125, 52), (256, 105, 65), (320, 125, 48)]
-          for y in range(h):
-              row = bytearray([0])
-              for x in range(w):
-                  r = int(18 + 20 * y / h)
-                  g = int(28 + 34 * y / h)
-                  b = int(48 + 48 * y / h)
-                  if y >= 210 and abs(x - 340) <= (y - 210) * 0.9:
-                      r, g, b = (45, 70, 95)
-                  if y >= 250 and abs(x - 180) <= (y - 250) * 0.95:
-                      r, g, b = (220, 232, 245) if y <= 292 else (24, 42, 62)
-                  in_cloud = (195 <= x <= 320 and 120 <= y <= 173) or any(
-                      (x - cx) ** 2 + (y - cy) ** 2 <= rad ** 2 for cx, cy, rad in clouds
-                  )
-                  if in_cloud:
-                      r, g, b = (228, 236, 246)
-                  elif 185 <= y <= 410 and (y % 48) < 22:
-                      for rx in (165, 205, 245, 285, 325, 355):
-                          if abs((x + (y % 48) // 2) - rx) <= 2:
-                              r, g, b = (120, 195, 255)
-                              break
-                  row.extend((r, g, b, 255))
-              rows.append(bytes(row))
-          raw = b"".join(rows)
-          def chunk(tag, data):
-              return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
-          ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
-          png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b"")
-          open("sce_sys/icon0.png", "wb").write(png)
-          EOF
+          if [ -f "$GITHUB_WORKSPACE/icon0.png" ] || [ -f "$GITHUB_WORKSPACE/icon0.jpg" ] || [ -f "$GITHUB_WORKSPACE/icon0.jpeg" ]; then
+            python3 - << 'EOF'
+            import os
+            from PIL import Image
+            ws = os.environ["GITHUB_WORKSPACE"]
+            for name in ("icon0.png", "icon0.jpg", "icon0.jpeg"):
+                p = os.path.join(ws, name)
+                if os.path.exists(p):
+                    Image.open(p).convert("RGBA").resize((512, 512)).save("sce_sys/icon0.png")
+                    break
+            EOF
+          else
+            python3 - << 'EOF'
+            import zlib, struct
+            w, h = 512, 512
+            rows = []
+            clouds = [(195, 125, 52), (256, 105, 65), (320, 125, 48)]
+            for y in range(h):
+                row = bytearray([0])
+                for x in range(w):
+                    r = int(18 + 20 * y / h)
+                    g = int(28 + 34 * y / h)
+                    b = int(48 + 48 * y / h)
+                    if y >= 210 and abs(x - 340) <= (y - 210) * 0.9:
+                        r, g, b = (45, 70, 95)
+                    if y >= 250 and abs(x - 180) <= (y - 250) * 0.95:
+                        r, g, b = (220, 232, 245) if y <= 292 else (24, 42, 62)
+                    in_cloud = (195 <= x <= 320 and 120 <= y <= 173) or any(
+                        (x - cx) ** 2 + (y - cy) ** 2 <= rad ** 2 for cx, cy, rad in clouds
+                    )
+                    if in_cloud:
+                        r, g, b = (228, 236, 246)
+                    elif 185 <= y <= 410 and (y % 48) < 22:
+                        for rx in (165, 205, 245, 285, 325, 355):
+                            if abs((x + (y % 48) // 2) - rx) <= 2:
+                                r, g, b = (120, 195, 255)
+                                break
+                    row.extend((r, g, b, 255))
+                rows.append(bytes(row))
+            raw = b"".join(rows)
+            def chunk(tag, data):
+                return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+            ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+            png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b"")
+            open("sce_sys/icon0.png", "wb").write(png)
+            EOF
+          fi
 
           CONTENT_ID="IV0000-${TITLE_ID}_00-HOMEBREW00000001"
           PKGTOOL="$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core"
