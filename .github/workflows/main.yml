@@ -1,4 +1,4 @@
-name: Build & Release Real PS4 FPKG (256MB - PC Mode)
+name: Build & Release Real PS4 FPKG v1.1.7 (256MB - PC Mode)
 
 on:
   push:
@@ -7,9 +7,6 @@ on:
 
 permissions:
   contents: write
-
-env:
-  DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
 
 jobs:
   build-ps4-pkg:
@@ -27,7 +24,7 @@ jobs:
       - name: Install OpenOrbis Toolchain & Build Real PkgTool.Core
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq clang lld curl tar git python3-pil
+          sudo apt-get install -y -qq clang lld curl tar git python3-pil libicu-dev
 
           # 1. OpenOrbis PS4 Toolchain (compiles eboot.bin)
           mkdir -p /tmp/openorbis
@@ -38,7 +35,7 @@ jobs:
           TOOLCHAIN_ROOT=$(dirname $(find /tmp/openorbis -name "create-fself" | head -n 1) | sed 's|/bin/linux||')
           chmod -R +x "$TOOLCHAIN_ROOT/bin/linux/"
 
-          # 2. Build OpenOrbis LibOrbisPkg PkgTool.Core overriding TargetFrameworks=net8.0
+          # 2. Build OpenOrbis LibOrbisPkg PkgTool.Core on net8.0
           git clone --depth 1 https://github.com/OpenOrbis/LibOrbisPkg.git /tmp/LibOrbisPkg
           dotnet publish /tmp/LibOrbisPkg/PkgTool.Core/PkgTool.Core.csproj \
             -c Release \
@@ -50,9 +47,11 @@ jobs:
           echo "TITLE_ID=CUSA99001" >> $GITHUB_ENV
           echo "CONTENT_ID=UP9000-CUSA99001_00-FASTYOUTUBE00001" >> $GITHUB_ENV
           echo "APP_NAME=YouTube Fast PC" >> $GITHUB_ENV
+          echo "APP_VERSION_SFO=01.17" >> $GITHUB_ENV
+          echo "RELEASE_VER=v1.1.7" >> $GITHUB_ENV
           echo "BUILD_DATE=2026-12-05" >> $GITHUB_ENV
 
-      - name: Compile eboot.bin (PC Mode + Own PS4 Data Folder)
+      - name: Compile eboot.bin (v1.1.7 PC Mode + Own PS4 Data Folder)
         run: |
           mkdir -p src
           cat << 'EOF' > src/main.cpp
@@ -74,7 +73,7 @@ jobs:
               mkdir("/data/CUSA99001/video_cache", 0777);
               FILE* f = fopen("/data/CUSA99001/2026-12-05/yt_config.dat", "a+");
               if (f) {
-                  fprintf(f, "TITLE_ID=CUSA99001|CATEGORY=gd|DATE=2026-12-05|CACHE=256MB|MODE=PC_DESKTOP\n");
+                  fprintf(f, "TITLE_ID=CUSA99001|CATEGORY=gd|VER=1.1.7|DATE=2026-12-05|CACHE=256MB|MODE=PC_DESKTOP\n");
                   fclose(f);
               }
 
@@ -102,7 +101,7 @@ jobs:
 
           "$OO_PS4_TOOLCHAIN/bin/linux/create-fself" -in=eboot.elf -eboot=eboot.bin --paid 0x3800000000000011
 
-      - name: Build 256MB GoldHEN [gd] FPKG
+      - name: Build 256MB GoldHEN [gd] FPKG (v1.1.7)
         run: |
           WORK_DIR="$GITHUB_WORKSPACE/pkg_build_dir"
           mkdir -p "$WORK_DIR/sce_sys" "$WORK_DIR/data/2026-12-05"
@@ -145,10 +144,10 @@ jobs:
           chmod +x "$PKGTOOL"
           cd "$WORK_DIR"
 
-          # Create official PS4 [gd] param.sfo
+          # Create official PS4 [gd] param.sfo (v01.17)
           "$PKGTOOL" sfo_new sce_sys/param.sfo
           "$PKGTOOL" sfo_setentry sce_sys/param.sfo APP_TYPE --type Integer --maxsize 4 --value 1
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo APP_VER --type Utf8 --maxsize 8 --value "01.00"
+          "$PKGTOOL" sfo_setentry sce_sys/param.sfo APP_VER --type Utf8 --maxsize 8 --value "$APP_VERSION_SFO"
           "$PKGTOOL" sfo_setentry sce_sys/param.sfo ATTRIBUTE --type Integer --maxsize 4 --value 0
           "$PKGTOOL" sfo_setentry sce_sys/param.sfo CATEGORY --type Utf8 --maxsize 4 --value "gd"
           "$PKGTOOL" sfo_setentry sce_sys/param.sfo CONTENT_ID --type Utf8 --maxsize 48 --value "$CONTENT_ID"
@@ -156,7 +155,7 @@ jobs:
           "$PKGTOOL" sfo_setentry sce_sys/param.sfo SYSTEM_VER --type Integer --maxsize 4 --value 0
           "$PKGTOOL" sfo_setentry sce_sys/param.sfo TITLE --type Utf8 --maxsize 128 --value "$APP_NAME"
           "$PKGTOOL" sfo_setentry sce_sys/param.sfo TITLE_ID --type Utf8 --maxsize 12 --value "$TITLE_ID"
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo VERSION --type Utf8 --maxsize 8 --value "01.00"
+          "$PKGTOOL" sfo_setentry sce_sys/param.sfo VERSION --type Utf8 --maxsize 8 --value "$APP_VERSION_SFO"
 
           # Create GP4 project and build genuine encrypted 256MB Fake PKG for GoldHEN
           "$PKGTOOL" gp4_proj_create --content_id "$CONTENT_ID" --volume_type pkg_ps4_app --c_date "$BUILD_DATE" --sfo_path sce_sys/param.sfo --out_path app.gp4
@@ -165,15 +164,17 @@ jobs:
           "$PKGTOOL" gp4_file_add --gp4_path app.gp4 --file_path sce_sys/icon0.png --target_path sce_sys/icon0.png
           "$PKGTOOL" gp4_file_add --gp4_path app.gp4 --file_path data/2026-12-05/cache_reserve.bin --target_path data/2026-12-05/cache_reserve.bin
 
-          "$PKGTOOL" pkg_build app.gp4 "$GITHUB_WORKSPACE"
+          # Build PKG into clean output directory with full ICU globalization enabled
+          mkdir -p "$GITHUB_WORKSPACE/pkg_out"
+          "$PKGTOOL" pkg_build app.gp4 "$GITHUB_WORKSPACE/pkg_out"
 
           cd "$GITHUB_WORKSPACE"
-          mv *.pkg YouTube-Fast-PC-CUSA99001-256MB.pkg
-          ls -lh YouTube-Fast-PC-CUSA99001-256MB.pkg
+          mv pkg_out/*.pkg YouTube-Fast-PC-CUSA99001-v1.1.7-256MB.pkg
+          ls -lh YouTube-Fast-PC-CUSA99001-v1.1.7-256MB.pkg
 
       - name: Publish Direct PKG to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0-${{ github.run_number }}
-          name: YouTube Fast PC PS4 PKG 256MB (v1.0.${{ github.run_number }})
-          files: YouTube-Fast-PC-CUSA99001-256MB.pkg
+          tag_name: v1.1.7-${{ github.run_number }}
+          name: YouTube Fast PC PS4 PKG v1.1.7 256MB (Build ${{ github.run_number }})
+          files: YouTube-Fast-PC-CUSA99001-v1.1.7-256MB.pkg
