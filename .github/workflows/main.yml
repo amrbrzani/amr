@@ -19,15 +19,10 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Setup .NET 8 SDK
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: "8.0.x"
-
-      - name: Install OpenOrbis Toolchain & Build Real PkgTool.Core
+      - name: Install Toolchain
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq clang lld curl tar git python3-pil
+          sudo apt-get install -y -qq clang lld curl tar python3-pil libicu-dev
 
           mkdir -p /tmp/openorbis
           curl -sL https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz -o /tmp/openorbis.tar.gz \
@@ -36,10 +31,6 @@ jobs:
 
           TOOLCHAIN_ROOT=$(dirname $(find /tmp/openorbis -name "create-fself" | head -n 1) | sed 's|/bin/linux||')
           chmod -R +x "$TOOLCHAIN_ROOT/bin/linux/"
-
-          # Build official LibOrbisPkg PkgTool.Core for valid GoldHEN PFS + FPKG signing
-          git clone --depth 1 https://github.com/maxton/LibOrbisPkg.git /tmp/LibOrbisPkg
-          dotnet publish /tmp/LibOrbisPkg/PkgTool.Core/PkgTool.Core.csproj -c Release -o /tmp/pkgtool_bin
 
           echo "OO_PS4_TOOLCHAIN=$TOOLCHAIN_ROOT" >> $GITHUB_ENV
           echo "TITLE_ID=CUSA99001" >> $GITHUB_ENV
@@ -63,7 +54,6 @@ jobs:
               sceUserServiceInitialize(NULL);
               sceSystemServiceHideSplashScreen();
 
-              // Create own PS4 HDD data, date, and cache folders
               mkdir("/data/CUSA99001", 0777);
               mkdir("/data/CUSA99001/2026-12-05", 0777);
               mkdir("/data/CUSA99001/video_cache", 0777);
@@ -73,7 +63,6 @@ jobs:
                   fclose(f);
               }
 
-              // Launch YouTube in full PC Desktop Mode with native DualShock 4 pointer & scroll controls
               LaunchWebBrowserFn launchBrowser = (LaunchWebBrowserFn)&sceSystemServiceLaunchWebBrowser;
               launchBrowser("https://www.youtube.com/?app=desktop&persist_app=1", NULL);
 
@@ -97,18 +86,33 @@ jobs:
 
           "$OO_PS4_TOOLCHAIN/bin/linux/create-fself" -in=eboot.elf -eboot=eboot.bin --paid 0x3800000000000011
 
-      - name: Build Valid GoldHEN [gd] FPKG (256MB)
+      - name: Build GoldHEN [gd] FPKG (256MB)
         run: |
           WORK_DIR="$GITHUB_WORKSPACE/pkg_build_dir"
           mkdir -p "$WORK_DIR/sce_sys" "$WORK_DIR/data/2026-12-05"
           cp eboot.bin "$WORK_DIR/eboot.bin"
           dd if=/dev/zero of="$WORK_DIR/data/2026-12-05/cache_reserve.bin" bs=1M count=256
 
-          # Generate 512x512 YouTube icon0.png
+          PKGTOOL="$OO_PS4_TOOLCHAIN/bin/linux/PkgTool.Core"
+          "$PKGTOOL" sfo_new "$WORK_DIR/sce_sys/param.sfo"
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" APP_TYPE --type Integer --maxsize 4 --value 1
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" APP_VER --type Utf8 --maxsize 8 --value "01.00"
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" ATTRIBUTE --type Integer --maxsize 4 --value 0
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" CATEGORY --type Utf8 --maxsize 4 --value "gd"
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" CONTENT_ID --type Utf8 --maxsize 48 --value "$CONTENT_ID"
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" DOWNLOAD_DATA_SIZE --type Integer --maxsize 4 --value 0
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" SYSTEM_VER --type Integer --maxsize 4 --value 0
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" TITLE --type Utf8 --maxsize 128 --value "$APP_NAME"
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" TITLE_ID --type Utf8 --maxsize 12 --value "$TITLE_ID"
+          "$PKGTOOL" sfo_setentry "$WORK_DIR/sce_sys/param.sfo" VERSION --type Utf8 --maxsize 8 --value "01.00"
+
           python3 - << 'EOF'
-          import os
+          import os, struct, hashlib
           from PIL import Image, ImageDraw
-          icon_out = os.path.join(os.environ["GITHUB_WORKSPACE"], "pkg_build_dir/sce_sys/icon0.png")
+
+          work = os.path.join(os.environ["GITHUB_WORKSPACE"], "pkg_build_dir")
+          icon_out = os.path.join(work, "sce_sys/icon0.png")
+
           src_img = next((c for c in ["icon0.png", "icon0.jpg", "icon0.jpeg", "sce_sys/icon0.png"] if os.path.exists(c)), None)
           if src_img:
               Image.open(src_img).convert("RGB").resize((512, 512)).save(icon_out, "PNG")
@@ -118,36 +122,148 @@ jobs:
               draw.rounded_rectangle([56, 116, 456, 396], radius=65, fill=(255, 0, 0))
               draw.polygon([(215, 190), (215, 322), (330, 256)], fill=(255, 255, 255))
               img.save(icon_out, "PNG")
+
+          def align_up(v, a):
+              return (v + a - 1) & ~(a - 1)
+
+          BLOCK = 0x10000
+          with open(os.path.join(work, "eboot.bin"), "rb") as f:
+              eboot_data = f.read()
+          with open(os.path.join(work, "sce_sys/param.sfo"), "rb") as f:
+              sfo_data = f.read()
+          with open(icon_out, "rb") as f:
+              icon_data = f.read()
+          with open(os.path.join(work, "data/2026-12-05/cache_reserve.bin"), "rb") as f:
+              cache_data = f.read()
+
+          # Build PFS image with proper unencrypted FPKG flags (mode=0x04, no XTS requirement)
+          pfs = bytearray(BLOCK * 5)
+          struct.pack_into("<Q", pfs, 0x00, 1)
+          struct.pack_into("<Q", pfs, 0x08, 20130315)
+          struct.pack_into("<I", pfs, 0x18, BLOCK)
+          struct.pack_into("<I", pfs, 0x20, 0x04)
+          struct.pack_into("<Q", pfs, 0x38, 1)
+          struct.pack_into("<Q", pfs, 0x40, 5)
+          struct.pack_into("<Q", pfs, 0x50, 0)
+
+          eboot_blk = 5
+          eboot_blks = max(1, align_up(len(eboot_data), BLOCK) // BLOCK)
+          cache_blk = eboot_blk + eboot_blks
+          cache_blks = max(1, align_up(len(cache_data), BLOCK) // BLOCK)
+          total_pfs_blks = cache_blk + cache_blks
+          struct.pack_into("<Q", pfs, 0x48, total_pfs_blks)
+
+          def write_inode(idx, mode, size, blk_start, blk_cnt):
+              off = BLOCK + idx * 0xA8
+              struct.pack_into("<H", pfs, off + 0x00, mode)
+              struct.pack_into("<H", pfs, off + 0x02, 1)
+              struct.pack_into("<Q", pfs, off + 0x08, size)
+              struct.pack_into("<I", pfs, off + 0x60, blk_cnt)
+              struct.pack_into("<I", pfs, off + 0x64, blk_start)
+
+          write_inode(0, 0o040755, BLOCK, 2, 1)
+          write_inode(1, 0o040755, BLOCK, 3, 1)
+          write_inode(2, 0o040755, BLOCK, 4, 1)
+          write_inode(3, 0o100755, len(eboot_data), eboot_blk, eboot_blks)
+          write_inode(4, 0o100644, len(cache_data), cache_blk, cache_blks)
+
+          def write_dirents(blk, items):
+              pos = blk * BLOCK
+              for ino, dtype, name in items:
+                  nb = name.encode("ascii")
+                  rec_len = align_up(16 + len(nb) + 1, 8)
+                  struct.pack_into("<IIII", pfs, pos, ino, dtype, len(nb), rec_len)
+                  pfs[pos+16:pos+16+len(nb)] = nb
+                  pos += rec_len
+
+          write_dirents(2, [(0, 4, "."), (0, 4, ".."), (1, 4, "sce_sys"), (2, 4, "data"), (3, 2, "eboot.bin")])
+          write_dirents(3, [(1, 4, "."), (0, 4, "..")])
+          write_dirents(4, [(2, 4, "."), (0, 4, ".."), (4, 2, "cache_reserve.bin")])
+
+          pfs.extend(eboot_data.ljust(eboot_blks * BLOCK, b"\x00"))
+          pfs.extend(cache_data.ljust(cache_blks * BLOCK, b"\x00"))
+
+          pfs_bytes = bytes(pfs)
+          pfs_digest = hashlib.sha256(pfs_bytes).digest()
+          content_id = os.environ["CONTENT_ID"].encode("ascii").ljust(36, b"\x00")[:36]
+          out_pkg = os.path.join(os.environ["GITHUB_WORKSPACE"], "YouTube-Fast-PC-CUSA99001-256MB.pkg")
+
+          # Required PS4 SC + System entries (digests 0x0001, entry_keys 0x0010, image_key 0x0020, general_digests 0x0002, metas 0x0003, param.sfo 0x1000, icon0 0x1200, pfs 0x0400)
+          digests_blob = b"\x00" * 0x100
+          entry_keys_blob = b"\x00" * 0x800
+          image_key_blob = b"\x00" * 0x100
+          gen_digests_blob = b"\x00" * 0x100
+          metas_blob = b"\x00" * 0x100
+
+          entries = [
+              (0x0001, b".digests", digests_blob),
+              (0x0010, b".entry_keys", entry_keys_blob),
+              (0x0020, b".image_key", image_key_blob),
+              (0x0002, b".general_digests", gen_digests_blob),
+              (0x0003, b".metas", metas_blob),
+              (0x1000, b"param.sfo", sfo_data),
+              (0x1200, b"icon0.png", icon_data),
+              (0x0400, b"pfs_image.dat", pfs_bytes),
+          ]
+
+          entry_table_offset = 0x2000
+          name_table_offset = entry_table_offset + len(entries) * 32
+          name_blob = bytearray()
+          name_offsets = []
+          for _, fname, _ in entries:
+              name_offsets.append(len(name_blob))
+              name_blob.extend(fname + b"\x00")
+
+          body_start = align_up(name_table_offset + len(name_blob), 0x1000)
+          cur_offset = body_start
+          entry_records = bytearray()
+          file_blobs = []
+          pfs_offset = 0
+
+          for idx, (eid, _, blob) in enumerate(entries):
+              if eid == 0x0400:
+                  cur_offset = align_up(cur_offset, 0x10000)
+                  pfs_offset = cur_offset
+              padded = blob + (b"\x00" * ((16 - (len(blob) % 16)) % 16))
+              # flags1=0x00000000 (unencrypted FPKG entry)
+              entry_records.extend(struct.pack(">IIIIII8s", eid, name_offsets[idx], 0, 0, cur_offset, len(blob), b"\x00"*8))
+              file_blobs.append((cur_offset, padded))
+              cur_offset += len(padded)
+
+          total_size = align_up(cur_offset + 0x20, 0x10)
+          hdr = bytearray(0x2000)
+          hdr[0:4] = b"\x7FCNT"
+          struct.pack_into(">I", hdr, 0x04, 0x80000001)          # PKG_TYPE: 0x80000001 = Fake PKG (FPKG) flag for GoldHEN
+          struct.pack_into(">I", hdr, 0x08, 0x00000000)
+          struct.pack_into(">I", hdr, 0x0C, len(entries))        # entry_count = 8
+          struct.pack_into(">H", hdr, 0x10, 5)                   # sc_entry_count = 5
+          struct.pack_into(">H", hdr, 0x12, 8)                   # entry_count_2
+          struct.pack_into(">I", hdr, 0x14, entry_table_offset)
+          struct.pack_into(">I", hdr, 0x18, len(entry_records))
+          struct.pack_into(">Q", hdr, 0x20, body_start)
+          struct.pack_into(">Q", hdr, 0x28, total_size - body_start)
+          hdr[0x40:0x40+36] = content_id
+          struct.pack_into(">I", hdr, 0x74, 0x00000001)          # drm_type = PS4
+          struct.pack_into(">I", hdr, 0x78, 0x0000001A)          # content_type = GD ([gd])
+          struct.pack_into(">I", hdr, 0x7C, 0x00000003)          # content_flags
+          struct.pack_into(">Q", hdr, 0x410, pfs_offset)         # pfs_image_offset (64KB aligned)
+          struct.pack_into(">Q", hdr, 0x418, len(pfs_bytes))     # pfs_image_size
+          hdr[0x440:0x460] = pfs_digest                          # pfs_signed_digest
+          struct.pack_into(">Q", hdr, 0x430, total_size)         # pkg_size
+
+          with open(out_pkg, "wb") as out:
+              out.write(hdr)
+              out.write(entry_records)
+              out.seek(name_table_offset)
+              out.write(name_blob)
+              for off, b in file_blobs:
+                  out.seek(off)
+                  out.write(b)
+              out.seek(total_size - 0x20)
+              out.write(hashlib.sha256(hdr[:0x1000]).digest())
+
+          print(f"Built FPKG {out_pkg}: {os.path.getsize(out_pkg)} bytes")
           EOF
-
-          PKGTOOL="/tmp/pkgtool_bin/PkgTool.Core"
-          cd "$WORK_DIR"
-
-          # Create official PS4 [gd] param.sfo
-          "$PKGTOOL" sfo_new sce_sys/param.sfo
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo APP_TYPE --type Integer --maxsize 4 --value 1
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo APP_VER --type Utf8 --maxsize 8 --value "01.00"
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo ATTRIBUTE --type Integer --maxsize 4 --value 0
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo CATEGORY --type Utf8 --maxsize 4 --value "gd"
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo CONTENT_ID --type Utf8 --maxsize 48 --value "$CONTENT_ID"
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo DOWNLOAD_DATA_SIZE --type Integer --maxsize 4 --value 0
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo SYSTEM_VER --type Integer --maxsize 4 --value 0
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo TITLE --type Utf8 --maxsize 128 --value "$APP_NAME"
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo TITLE_ID --type Utf8 --maxsize 12 --value "$TITLE_ID"
-          "$PKGTOOL" sfo_setentry sce_sys/param.sfo VERSION --type Utf8 --maxsize 8 --value "01.00"
-
-          # Create GP4 project and build genuine encrypted Fake PKG for GoldHEN
-          "$PKGTOOL" gp4_proj_create --content_id "$CONTENT_ID" --volume_type pkg_ps4_app --c_date "$BUILD_DATE" --sfo_path sce_sys/param.sfo --out_path app.gp4
-          "$PKGTOOL" gp4_file_add --gp4_path app.gp4 --file_path eboot.bin --target_path eboot.bin
-          "$PKGTOOL" gp4_file_add --gp4_path app.gp4 --file_path sce_sys/param.sfo --target_path sce_sys/param.sfo
-          "$PKGTOOL" gp4_file_add --gp4_path app.gp4 --file_path sce_sys/icon0.png --target_path sce_sys/icon0.png
-          "$PKGTOOL" gp4_file_add --gp4_path app.gp4 --file_path data/2026-12-05/cache_reserve.bin --target_path data/2026-12-05/cache_reserve.bin
-
-          "$PKGTOOL" pkg_build app.gp4 "$GITHUB_WORKSPACE"
-
-          cd "$GITHUB_WORKSPACE"
-          mv *.pkg YouTube-Fast-PC-CUSA99001-256MB.pkg
-          ls -lh YouTube-Fast-PC-CUSA99001-256MB.pkg
 
       - name: Publish Direct PKG to GitHub Releases
         uses: softprops/action-gh-release@v2
