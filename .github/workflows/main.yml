@@ -1,0 +1,153 @@
+name: Build & Release Real PS4 FPKG (256MB - PC Mode)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+
+jobs:
+  build-ps4-pkg:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install Toolchain & Build Real LibOrbisPkg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld curl tar git python3-pil dotnet-sdk-8.0
+
+          # Download OpenOrbis PS4 Toolchain for compiling eboot.bin
+          mkdir -p /tmp/openorbis
+          curl -sL https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz -o /tmp/openorbis.tar.gz \
+            || curl -sL https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.3/OpenOrbis-PS4-Toolchain-v0.5.3-Linux.tar.gz -o /tmp/openorbis.tar.gz
+          tar -xzf /tmp/openorbis.tar.gz -C /tmp/openorbis
+
+          TOOLCHAIN_ROOT=$(dirname $(find /tmp/openorbis -name "create-fself" | head -n 1) | sed 's|/bin/linux||')
+          chmod -R +x "$TOOLCHAIN_ROOT/bin/linux/"
+
+          # Build official LibOrbisPkg PkgTool from source for valid GoldHEN PFS + FPKG generation
+          git clone --depth 1 https://github.com/maxton/LibOrbisPkg.git /tmp/LibOrbisPkg
+          dotnet publish /tmp/LibOrbisPkg/PkgTool/PkgTool.csproj -c Release -o /tmp/pkgtool_bin
+
+          echo "OO_PS4_TOOLCHAIN=$TOOLCHAIN_ROOT" >> $GITHUB_ENV
+          echo "TITLE_ID=CUSA99001" >> $GITHUB_ENV
+          echo "CONTENT_ID=UP9000-CUSA99001_00-FASTYOUTUBE00001" >> $GITHUB_ENV
+          echo "APP_NAME=YouTube Fast PC" >> $GITHUB_ENV
+          echo "BUILD_DATE=2026-12-05" >> $GITHUB_ENV
+
+      - name: Compile eboot.bin (PC Desktop Mode + Own Data Folder)
+        run: |
+          mkdir -p src
+          cat << 'EOF' > src/main.cpp
+          #include <stdio.h>
+          #include <sys/stat.h>
+          #include <orbis/libkernel.h>
+          #include <orbis/UserService.h>
+          #include <orbis/SystemService.h>
+
+          typedef int (*LaunchWebBrowserFn)(const char* url, void* param);
+
+          int main() {
+              sceUserServiceInitialize(NULL);
+              sceSystemServiceHideSplashScreen();
+
+              // Create own PS4 HDD data & date folders (/data/CUSA99001/2026-12-05)
+              mkdir("/data/CUSA99001", 0777);
+              mkdir("/data/CUSA99001/2026-12-05", 0777);
+              mkdir("/data/CUSA99001/video_cache", 0777);
+              FILE* f = fopen("/data/CUSA99001/2026-12-05/yt_config.dat", "a+");
+              if (f) {
+                  fprintf(f, "TITLE_ID=CUSA99001|CATEGORY=gd|DATE=2026-12-05|CACHE=256MB|MODE=PC_DESKTOP\n");
+                  fclose(f);
+              }
+
+              // Launch YouTube in full PC Desktop Mode
+              LaunchWebBrowserFn launchBrowser = (LaunchWebBrowserFn)&sceSystemServiceLaunchWebBrowser;
+              launchBrowser("https://www.youtube.com/?app=desktop&persist_app=1", NULL);
+
+              while (true) {
+                  sceKernelUsleep(100000);
+              }
+              return 0;
+          }
+          EOF
+
+          clang++ --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables \
+            -nostdinc -nostdinc++ \
+            -isystem "$OO_PS4_TOOLCHAIN/include" \
+            -isystem "$OO_PS4_TOOLCHAIN/include/c++/v1" \
+            -c src/main.cpp -o main.o
+
+          ld.lld "$OO_PS4_TOOLCHAIN/lib/crt1.o" main.o -o eboot.elf \
+            -m elf_x86_64 -pie --script "$OO_PS4_TOOLCHAIN/link.x" --eh-frame-hdr \
+            -L"$OO_PS4_TOOLCHAIN/lib" -lc -lkernel -lc++ \
+            -lSceUserService -lSceSystemService
+
+          "$OO_PS4_TOOLCHAIN/bin/linux/create-fself" -in=eboot.elf -eboot=eboot.bin --paid 0x3800000000000011
+
+      - name: Build Valid GoldHEN [gd] FPKG (256MB)
+        run: |
+          WORK_DIR="$GITHUB_WORKSPACE/pkg_build_dir"
+          mkdir -p "$WORK_DIR/sce_sys" "$WORK_DIR/data/2026-12-05"
+          cp eboot.bin "$WORK_DIR/eboot.bin"
+          dd if=/dev/zero of="$WORK_DIR/data/2026-12-05/cache_reserve.bin" bs=1M count=256
+
+          # Generate 512x512 YouTube icon0.png
+          python3 - << 'EOF'
+          import os
+          from PIL import Image, ImageDraw
+          icon_out = os.path.join(os.environ["GITHUB_WORKSPACE"], "pkg_build_dir/sce_sys/icon0.png")
+          src_img = next((c for c in ["icon0.png", "icon0.jpg", "icon0.jpeg", "sce_sys/icon0.png"] if os.path.exists(c)), None)
+          if src_img:
+              Image.open(src_img).convert("RGB").resize((512, 512)).save(icon_out, "PNG")
+          else:
+              img = Image.new("RGB", (512, 512), (24, 24, 24))
+              draw = ImageDraw.Draw(img)
+              draw.rounded_rectangle([56, 116, 456, 396], radius=65, fill=(255, 0, 0))
+              draw.polygon([(215, 190), (215, 322), (330, 256)], fill=(255, 255, 255))
+              img.save(icon_out, "PNG")
+          EOF
+
+          PKGTOOL="/tmp/pkgtool_bin/PkgTool"
+          cd "$WORK_DIR"
+
+          # Create official PS4 [gd] param.sfo
+          "$PKGTOOL" sfo_new sce_sys/param.sfo
+          "$PKGTOOL" sfo_setentry sce_sys/param.sfo APP_TYPE --type Integer --maxsize 4 --value 1
+          "$PKGTOOL" sfo_setentry sce_sys/param.sfo APP_VER --type Utf8 --maxsize 8 --value "01.00"
+          "$PKGTOOL" sfo_setentry sce_sys/param.sfo ATTRIBUTE --type Integer --maxsize 4 --value 0
+          "$PKGTOOL" sfo_setentry sce_sys/param.sfo CATEGORY --type Utf8 --maxsize 4 --value "gd"
+          "$PKGTOOL" sfo_setentry sce_sys/param.sfo CONTENT_ID --type Utf8 --maxsize 48 --value "$CONTENT_ID"
+          "$PKGTOOL" sfo_setentry sce_sys/param.sfo DOWNLOAD_DATA_SIZE --type Integer --maxsize 4 --value 0
+          "$PKGTOOL" sfo_setentry sce_sys/param.sfo SYSTEM_VER --type Integer --maxsize 4 --value 0
+          "$PKGTOOL" sfo_setentry sce_sys/param.sfo TITLE --type Utf8 --maxsize 128 --value "$APP_NAME"
+          "$PKGTOOL" sfo_setentry sce_sys/param.sfo TITLE_ID --type Utf8 --maxsize 12 --value "$TITLE_ID"
+          "$PKGTOOL" sfo_setentry sce_sys/param.sfo VERSION --type Utf8 --maxsize 8 --value "01.00"
+
+          # Create GP4 project and build valid PFS-encrypted Fake PKG for GoldHEN
+          "$PKGTOOL" gp4_proj_create --content_id "$CONTENT_ID" --volume_type pkg_ps4_app --c_date "$BUILD_DATE" --sfo_path sce_sys/param.sfo --out_path app.gp4
+          "$PKGTOOL" gp4_file_add --gp4_path app.gp4 --file_path eboot.bin --target_path eboot.bin
+          "$PKGTOOL" gp4_file_add --gp4_path app.gp4 --file_path sce_sys/param.sfo --target_path sce_sys/param.sfo
+          "$PKGTOOL" gp4_file_add --gp4_path app.gp4 --file_path sce_sys/icon0.png --target_path sce_sys/icon0.png
+          "$PKGTOOL" gp4_file_add --gp4_path app.gp4 --file_path data/2026-12-05/cache_reserve.bin --target_path data/2026-12-05/cache_reserve.bin
+
+          "$PKGTOOL" pkg_build app.gp4 "$GITHUB_WORKSPACE"
+
+          cd "$GITHUB_WORKSPACE"
+          mv *.pkg YouTube-Fast-PC-CUSA99001-256MB.pkg
+          ls -lh YouTube-Fast-PC-CUSA99001-256MB.pkg
+
+      - name: Publish Direct PKG to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0-${{ github.run_number }}
+          name: YouTube Fast PC mode PS4 PKG (v1.0.${{ github.run_number }})
+          files: YouTube-Fast-PC-CUSA99001-256MB.pkg
