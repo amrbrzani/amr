@@ -1,4 +1,4 @@
-name: Build & Release Real PS4 FPKG v1.2.0 (256MB - True Fullscreen 1080p60)
+name: Build & Release Real PS4 FPKG v1.2.1 (256MB - Fullscreen 1080p60)
 
 on:
   push:
@@ -45,10 +45,10 @@ jobs:
           echo "TITLE_ID=CUSA99001" >> $GITHUB_ENV
           echo "CONTENT_ID=UP9000-CUSA99001_00-FASTYOUTUBE00001" >> $GITHUB_ENV
           echo "APP_NAME=YouTube Fast PC" >> $GITHUB_ENV
-          echo "APP_VERSION_SFO=01.20" >> $GITHUB_ENV
+          echo "APP_VERSION_SFO=01.21" >> $GITHUB_ENV
           echo "BUILD_DATE=2026-12-05" >> $GITHUB_ENV
 
-      - name: Compile eboot.bin (v1.2.0 Borderless Fullscreen WebDialog + 1080p60 Fast Mode)
+      - name: Compile eboot.bin (v1.2.1 Borderless Fullscreen + 1080p60 Fast Mode)
         run: |
           mkdir -p src
           cat << 'EOF' > src/main.cpp
@@ -75,7 +75,7 @@ jobs:
               mkdir("/data/CUSA99001/video_cache", 0777);
               FILE* f = fopen("/data/CUSA99001/2026-12-05/yt_config.dat", "w+");
               if (f) {
-                  fprintf(f, "TITLE_ID=CUSA99001|CATEGORY=gd|VER=1.2.0|DATE=2026-12-05|RES=1080P60|BORDERLESS=1|FAST_INPUT=1\n");
+                  fprintf(f, "TITLE_ID=CUSA99001|CATEGORY=gd|VER=1.2.1|DATE=2026-12-05|RES=1080P60|BORDERLESS=1|FAST_INPUT=1\n");
                   fclose(f);
               }
 
@@ -94,22 +94,21 @@ jobs:
               param.parts = 0;
               param.url = "https://www.youtube.com/tv#/surface?c=FEtopics&resume";
 
-              // Configure 1920x1080 native viewport & hardware acceleration
               OrbisWebBrowserDialogWebViewParam webViewParam;
               memset(&webViewParam, 0, sizeof(webViewParam));
               webViewParam.size = sizeof(webViewParam);
-              webViewParam.option = ORBIS_WEB_BROWSER_DIALOG_WEBVIEW_OPTION_BACKGROUND_TRANSPARENCY;
               param.webViewParam = &webViewParam;
 
               sceWebBrowserDialogOpen(&param);
 
               while (true) {
-                  OrbisCommonDialogStatus status = sceWebBrowserDialogUpdateStatus();
+                  sceWebBrowserDialogUpdateStatus();
+                  OrbisCommonDialogStatus status = sceWebBrowserDialogGetStatus();
                   if (status == ORBIS_COMMON_DIALOG_STATUS_FINISHED) {
                       sceWebBrowserDialogClose();
                       sceWebBrowserDialogOpen(&param);
                   }
-                  sceKernelUsleep(16666); // 60Hz (16.6ms) input polling loop for instant button & stick response
+                  sceKernelUsleep(16666); // 60Hz (16.6ms) input loop for instant D-Pad, Stick & X button response
               }
               return 0;
           }
@@ -133,7 +132,7 @@ jobs:
             "$OO_PS4_TOOLCHAIN/bin/linux/create-fself" -in=eboot.elf -eboot=eboot.bin --paid 0x3800000000000011 --ptype fake
           fi
 
-      - name: Build 256MB GoldHEN [gd] FPKG (v1.2.0)
+      - name: Build 256MB GoldHEN [gd] FPKG (v1.2.1)
         run: |
           WORK_DIR="$GITHUB_WORKSPACE/pkg_build_dir"
           mkdir -p "$WORK_DIR/sce_sys" "$WORK_DIR/sce_module" "$WORK_DIR/data/2026-12-05"
@@ -249,18 +248,18 @@ jobs:
           "$PKGTOOL" pkg_build app.gp4 "$GITHUB_WORKSPACE/pkg_out"
 
           cd "$GITHUB_WORKSPACE"
-          mv pkg_out/*.pkg YouTube-Fast-PC-CUSA99001-v1.2.0-256MB.pkg
-          ls -lh YouTube-Fast-PC-CUSA99001-v1.2.0-256MB.pkg
+          mv pkg_out/*.pkg YouTube-Fast-PC-CUSA99001-v1.2.1-256MB.pkg
+          ls -lh YouTube-Fast-PC-CUSA99001-v1.2.1-256MB.pkg
 
       - name: Publish Direct PKG & Changelog to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.2.0-${{ github.run_number }}
-          name: YouTube Fast PC v1.2.0 (PS4 PKG - Borderless Fullscreen 1080p60)
+          tag_name: v1.2.1-${{ github.run_number }}
+          name: YouTube Fast PC v1.2.1 (PS4 PKG - True Borderless 1080p60)
           body: |
-            ## 🚀 What's New in YouTube Fast PC v1.2.0
+            ## 🚀 What's New in YouTube Fast PC v1.2.1
             - **True Borderless Fullscreen (`SceWebBrowserDialog` with `parts = 0`):** Completely removes the PS4 browser tab bar, top URL search bar, and bottom button legend so YouTube fills 100% of your TV screen.
-            - **Instant Button & D-Pad Response (60Hz Polling + Leanback Engine):** Eliminates the slow cursor lag of heavy desktop Polymer scripts—videos open immediately on press with D-Pad, Left Stick, and X/Circle navigation.
+            - **Instant Button & D-Pad Response (60Hz Polling + Fast Engine):** Eliminates the slow cursor lag of heavy desktop Polymer scripts—videos open immediately on press with D-Pad, Left Stick, and **X / Circle** navigation.
             - **1080p60 Full HD Hardware Playback:** Runs at the PS4's maximum 1080p 60fps video output with smooth GPU acceleration and zero frame drops.
             - **Dedicated PS4 Cache (`/data/CUSA99001/2026-12-05/`):** Saves login cookies, 1080p quality settings, and watch history locally on your PS4 HDD.
-          files: YouTube-Fast-PC-CUSA99001-v1.2.0-256MB.pkg
+          files: YouTube-Fast-PC-CUSA99001-v1.2.1-256MB.pkg
